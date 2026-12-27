@@ -34,8 +34,42 @@ main{flex:1;display:flex;flex-direction:column;background:#fff;min-width:0;min-h
 #attachBtn{font-size:20px;background:#f3f3f4;border:0;border-radius:50%;width:44px;height:44px;flex:none;cursor:pointer}
 #newBtn{position:absolute;right:36px;bottom:150px;display:none;z-index:5}
 dialog{border:0;border-radius:20px;padding:26px;width:min(560px,92vw);font-size:17px}dialog input,dialog select{width:100%;padding:13px;margin:6px 0 14px;border:1px solid #d7e0ec;border-radius:12px;font-size:17px;background:#fff}
-@media(max-width:760px){.side{display:none}.side.show{display:block;position:absolute;z-index:20;left:60px;top:54px;bottom:0;width:min(320px,80vw);box-shadow:8px 0 24px rgba(0,0,0,.12)}
-.topbar button{padding:6px 4px;font-size:13px}.topbar .ttl{font-size:16px}#msgs{padding:10px 12px}.foot{padding:6px 10px}}
+@media(max-width:760px){
+body{font-size:15px}
+.side{display:none}.side.show{display:block;position:absolute;z-index:30;left:48px;top:48px;bottom:0;width:min(320px,82vw);box-shadow:8px 0 24px rgba(0,0,0,.12);padding:14px 16px}
+#panel{position:absolute;z-index:30;left:48px;top:48px;bottom:0;width:min(330px,84vw);box-shadow:8px 0 24px rgba(0,0,0,.12)}
+.topbar{height:48px;padding:0 8px 0 14px;gap:6px}
+.topbar>span:first-child,.topbar .badge,.topbar .dots,#idleBtn,#bgIdleBtn,#apiBtn,#qqBtn,#logoutBtn{display:none!important}
+.topbar .ttl{font-size:16px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#menuBtn{display:block!important;margin-left:auto}
+#backBtn{white-space:nowrap;font-size:14px}
+.rail{width:48px;padding:6px 0;gap:2px}
+.rail button{width:42px;height:44px;font-size:18px;border-radius:11px}
+.rail button small{font-size:9px}
+.head{padding:8px 12px 7px;gap:6px}
+.head h1{font-size:17px;white-space:nowrap}
+.head .cnt{font-size:13px;margin-left:6px;white-space:nowrap}
+.sub{font-size:12px;margin-top:3px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:calc(100vw - 84px)}
+#msgs{padding:8px 10px}
+.msg{gap:8px;margin:10px 0;max-width:none}
+.msg>div{flex:1;min-width:0}
+.msg .av{width:38px;height:38px;font-size:16px}
+.who{font-size:12px;margin-bottom:4px}
+.bub{font-size:15px;line-height:1.5;padding:9px 12px;border-radius:14px}
+.sys{font-size:13px;margin:16px 10px}
+.foot{padding:6px 8px calc(6px + env(safe-area-inset-bottom))}
+.quick{flex-wrap:nowrap;overflow-x:auto;overflow-y:hidden;margin-bottom:6px;scrollbar-width:none}
+.quick::-webkit-scrollbar{display:none}
+.quick button{flex:none;white-space:nowrap;font-size:13px;padding:6px 11px}
+.row{gap:8px;align-items:center}
+.row textarea{height:40px;font-size:15px;padding:9px 14px;border-radius:20px}
+#send{padding:0 16px;height:40px;font-size:15px;border-radius:20px;white-space:nowrap}
+#attachBtn{width:40px;height:40px;font-size:18px}
+.hint{display:none}
+#upTxt{display:block;font-size:12px}
+#flow{padding:8px 10px}.step{font-size:12px;padding:5px 9px}
+}
+#menuBtn{display:none;font-size:22px!important;padding:6px 10px!important}
 #panel{display:none;width:min(380px,86vw);flex:none;background:#fff;border-right:1px solid #e7e7e9;overflow:auto;padding:16px}
 #panel.show{display:block}#panel h2{font-size:19px;margin:2px 0 12px}#panel input[type=search]{width:100%;padding:11px 14px;border:1px solid #d7e0ec;border-radius:12px;font-size:16px;margin-bottom:10px}
 .pitem{padding:11px 10px;border-bottom:1px solid #eee;cursor:pointer;font-size:15px;line-height:1.5}.pitem:hover{background:#f7f9fc}
@@ -66,7 +100,7 @@ dialog{border:0;border-radius:20px;padding:26px;width:min(560px,92vw);font-size:
  <div class="topbar"><span style="font-size:24px">▭</span><span class="ttl">AI TEAM 团队群聊</span><span class="sp"></span>
   <span class="badge" id="apiBadge">API未接入</span>
   <button id="idleBtn">暂停闲聊</button><button id="bgIdleBtn">开启后台闲聊</button><button id="apiBtn">接入API</button><button id="qqBtn">QQ机器人</button><button id="logoutBtn">退出登录</button><button id="backBtn" style="display:none">返回群聊</button>
-  <span class="dots">···</span><span class="dots">×</span></div>
+  <button id="menuBtn" title="菜单">☰</button><span class="dots">···</span><span class="dots">×</span></div>
  <div class="wrap">
  <div class="rail">
 <button data-view="chat" title="群聊">💬<small>群聊</small></button>
@@ -88,7 +122,7 @@ dialog{border:0;border-radius:20px;padding:26px;width:min(560px,92vw);font-size:
   <div class="foot"><div class="quick"><button data-q="@全员报数">@全员报数</button><button id="cardBtn">发任务卡</button><button id="atBtn">@成员</button><button id="goalBtn">定目标</button></div>
    <div id="pendingFile"></div><div id="upBar"><i></i></div><div id="upTxt" class="hint"></div>
    <div class="row"><button id="attachBtn" title="上传文件">📎</button><input type="file" id="fileInput" hidden>
-   <textarea id="input" placeholder="定目标、派活，或 @成员点名..."></textarea><button id="send">发送</button></div>
+   <textarea id="input" placeholder="说点什么…"></textarea><button id="send">发送</button></div>
    <div class="hint">回车发送，Shift+回车换行。说「干活/工作」才操作，平时他们自己聊天。附件最大1GB存服务器；小文本/图片队员直接分析，大文件给队员文件名大小说明。</div></div>
  </main></div></div>
 
@@ -395,13 +429,16 @@ function showPanel(view){
  if(view==='settings'){$('panelTitle').textContent='设置';
   body.innerHTML=`<div class="pitem">API：${cfg.apiKey?'已接入（'+esc(cfg.model)+'）':'未接入'}<br><button id="setApi">接入/修改API</button></div>
    <div class="pitem">后台闲聊：${bgEnabled?'开着，关页面也聊':'关着'}<br><button id="setIdle">${bgEnabled?'暂停后台闲聊':'开启后台闲聊'}</button></div>
+   <div class="pitem">页面闲聊：${idleOn?'开着':'暂停'}<br><button id="setPauseIdle">${idleOn?'暂停闲聊':'继续闲聊'}</button></div>
    <div class="pitem">QQ机器人：交付发QQ<br><button id="setQq">QQ机器人设置</button></div>
    <div class="pitem"><button class="ghost" id="setLogout">退出登录</button></div>`;
   $('setApi').onclick=()=>$('apiBtn').click();
   $('setIdle').onclick=async()=>{await $('bgIdleBtn').onclick();showPanel('settings')};
+  $('setPauseIdle').onclick=()=>{$('idleBtn').click();showPanel('settings')};
   $('setQq').onclick=()=>$('qqBtn').click();
   $('setLogout').onclick=()=>$('logoutBtn').click();}
 }
 document.querySelectorAll('.rail button').forEach(b=>b.onclick=()=>showPanel(b.dataset.view));
+$('menuBtn').onclick=()=>showPanel('settings');
 initAuth();
 </script></body></html>
