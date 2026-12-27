@@ -26,7 +26,7 @@ main{flex:1;display:flex;flex-direction:column;background:#fbfcfe;min-width:640p
 #send{background:#2563eb;color:#fff;border:0;border-radius:16px;padding:0 34px;font-size:19px;cursor:pointer}.hint{color:#8a97a8;font-size:14px;margin-top:8px}
 #attachBtn{font-size:24px;background:#eef2f7;border:0;border-radius:16px;padding:0 18px;cursor:pointer}
 #newBtn{position:absolute;right:36px;bottom:150px;display:none;z-index:5}
-dialog{border:0;border-radius:20px;padding:26px;width:min(560px,92vw);font-size:17px}dialog input{width:100%;padding:13px;margin:6px 0 14px;border:1px solid #d7e0ec;border-radius:12px;font-size:17px}
+dialog{border:0;border-radius:20px;padding:26px;width:min(560px,92vw);font-size:17px}dialog input,dialog select{width:100%;padding:13px;margin:6px 0 14px;border:1px solid #d7e0ec;border-radius:12px;font-size:17px;background:#fff}
 @media(max-width:900px){body{overflow-x:auto}#app{min-width:1080px}}
 #login{position:fixed;inset:0;z-index:50;display:grid;place-items:center;background:linear-gradient(135deg,#e8eef7,#f7f9fc)}
 .login-card{background:#fff;border-radius:22px;box-shadow:0 18px 50px rgba(23,32,43,.16);padding:38px 40px;width:min(420px,92vw);text-align:center}
@@ -54,7 +54,7 @@ dialog{border:0;border-radius:20px;padding:26px;width:min(560px,92vw);font-size:
  <main>
   <div class="head"><div><h1 id="title">团队群聊</h1><div class="sub" id="subtitle"></div></div>
    <span class="badge" id="apiBadge">API未接入</span><span style="flex:1"></span>
-   <button id="idleBtn">暂停闲聊</button><button id="bgIdleBtn">开启后台闲聊</button><button id="apiBtn">接入API</button><button id="logoutBtn">退出登录</button><button id="backBtn" style="display:none">返回群聊</button></div>
+   <button id="idleBtn">暂停闲聊</button><button id="bgIdleBtn">开启后台闲聊</button><button id="apiBtn">接入API</button><button id="qqBtn">QQ机器人</button><button id="logoutBtn">退出登录</button><button id="backBtn" style="display:none">返回群聊</button></div>
   <div id="flow"></div>
   <div id="msgs"></div><button id="newBtn" class="primary">有新消息 ↓</button>
   <div class="foot"><div class="quick"><button data-q="@全员报数">@全员报数</button><button id="cardBtn">发任务卡</button><button id="atBtn">@成员</button><button id="goalBtn">定目标</button></div>
@@ -71,6 +71,17 @@ dialog{border:0;border-radius:20px;padding:26px;width:min(560px,92vw);font-size:
 <div id="apiMsg"></div><p><button class="primary" id="testBtn">测试连接/获取模型</button>
 <button class="primary" id="saveApi">保存</button><button class="primary ghost" id="clearApi">清除Key</button>
 <button class="primary ghost" onclick="apiDlg.close()">关闭</button></p><div id="modelList"></div></dialog>
+
+<dialog id="qqDlg"><h2>QQ机器人（官方，交付发QQ）</h2>
+<label>AppID<input id="qqAppId" value="1906831626"></label>
+<label>AppSecret<input id="qqSecret" type="password" placeholder="只存服务器，不回显"></label>
+<label>发到<select id="qqTargetType"><option value="user">单聊（发给我）</option><option value="group">QQ群</option></select></label>
+<label>目标标识 openid<input id="qqTargetId" placeholder="不是QQ号，从回调事件里拿"></label>
+<p class="hint" id="qqHint">回调地址填到 QQ 开放平台 Webhook 设置：<span id="qqCallback"></span><br>
+拿 openid：先保存 AppSecret 并配好回调，然后在 QQ 里给机器人发条消息（或群里@它），这里会自动出现最近事件的 openid，点一下填入。主动消息受平台额度限制。</p>
+<div id="qqMsg"></div><p><button class="primary" id="saveQq">保存</button>
+<button class="primary" id="testQq">测试连接</button><button class="primary ghost" id="clearQq">清除</button>
+<button class="primary ghost" onclick="qqDlg.close()">关闭</button></p></dialog>
 
 <script>
 const MEMBERS=[
@@ -110,7 +121,7 @@ function render(){renderMembers();
    <div><div class="who">${esc(m.who)} ${m.role?'· '+esc(m.role):''} ${esc(m.time||'')}</div><div class="bub">${esc(m.text)}
    ${m.file?`<div class="filecard">📎 ${esc(m.file.name)}（${esc(m.file.size)}）${m.file.img?`<br><img src="${m.file.img}" style="max-width:320px;border-radius:10px">`:''}</div>`:''}
    ${m.md?`<div class="mdcard"><b>📄 作业MD（待你审核）</b><pre>${esc(m.md)}</pre>
-     <button onclick="dlMd(${idx})">下载.md</button><button onclick="reviewMd(${idx},true)">通过</button>
+     <button onclick="dlMd(${idx})">下载.md</button><button onclick="sendQqMd(${idx})">发QQ</button><button onclick="reviewMd(${idx},true)">通过</button>
      <button class="ghost" onclick="reviewMd(${idx},false)">不通过重做</button></div>`:''}
    </div></div></div>`).join('');
  if(nearBottom)$('msgs').scrollTop=$('msgs').scrollHeight;else $('newBtn').style.display='block';save();}
@@ -155,6 +166,35 @@ async function work(task,att){
  const md=`# 作业：${task}\n\n- 执行：${team.map(a=>a.name).join(' + ')}\n- 时间：${new Date().toLocaleString('zh-CN')}\n\n## 究竟能干嘛\n${team.map(a=>a.name+'：'+a.say+'（概率'+a.prob+'%）').join('\n')}\n\n## 成果\n${parts.join('\n\n')}\n\n## 怎么用\n按成果步骤直接用；不满意点「不通过重做」写原因，原班人马改新版。\n`;
  flow(5);push(team[0].name,'作业交了，MD在下面，你审核。通过才算完成。',{md,task});sys('流程：待刘年审核');}
 window.dlMd=i=>{const m=curMsgs()[i];const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([m.md],{type:'text/markdown'}));a.download='作业.md';a.click()};
+window.sendQqMd=async i=>{const m=curMsgs()[i];sys('正在发QQ…');
+ try{const r=await fetch('/api/qq/send',{method:'POST',headers:{'Content-Type':'application/json'},
+  body:JSON.stringify({title:m.task||'作业',md:m.md})});
+  const d=await r.json().catch(()=>({}));if(!r.ok)throw new Error(d.error||('HTTP '+r.status));
+  sys('✅ '+d.msg)}catch(e){sys('发QQ失败：'+e.message+'（先点右上「QQ机器人」填 AppSecret 和目标 openid）')}};
+async function loadQq(){try{const r=await fetch('/api/qq');if(!r.ok)return null;return await r.json()}catch{return null}}
+$('qqBtn').onclick=async()=>{$('qqCallback').textContent=location.origin+'/api/qq/callback';
+ const s=await loadQq();
+ if(s){$('qqAppId').value=s.appId;$('qqTargetType').value=s.targetType;$('qqTargetId').value=s.targetId;
+  $('qqSecret').placeholder=s.hasSecret?'已保存（不回显，留空不改）':'只存服务器，不回显';
+  const seen=[];if(s.lastUserOpenid)seen.push('单聊openid：'+s.lastUserOpenid);
+  if(s.lastGroupOpenid)seen.push('群openid：'+s.lastGroupOpenid);
+  $('qqMsg').textContent=(s.configured?'已配置，可发QQ。':s.hasSecret?'AppSecret已存，还差目标openid。':'还没配置。')
+   +(seen.length?' 最近事件拿到 '+seen.join('；')+'（点保存前先确认填对）':' 还没收到回调事件。');}
+ else $('qqMsg').textContent='读不到QQ设置（需服务器版部署并登录）。';
+ $('qqDlg').showModal()};
+$('saveQq').onclick=async()=>{try{const r=await fetch('/api/qq',{method:'POST',headers:{'Content-Type':'application/json'},
+ body:JSON.stringify({appId:$('qqAppId').value.trim(),appSecret:$('qqSecret').value.trim(),
+ targetType:$('qqTargetType').value,targetId:$('qqTargetId').value.trim()})});
+ const d=await r.json().catch(()=>({}));if(!r.ok)throw new Error(d.error||('HTTP '+r.status));
+ $('qqSecret').value='';$('qqMsg').textContent=d.configured?'已保存到服务器，可发QQ。':'已保存，还差目标openid。';}
+ catch(e){$('qqMsg').textContent='保存失败：'+e.message}};
+$('testQq').onclick=async()=>{$('qqMsg').textContent='测试中…';
+ try{const r=await fetch('/api/qq/test',{method:'POST'});const d=await r.json().catch(()=>({}));
+ if(!r.ok)throw new Error(d.error||('HTTP '+r.status));$('qqMsg').textContent='✅ '+d.msg}
+ catch(e){$('qqMsg').textContent='测试失败：'+e.message}};
+$('clearQq').onclick=async()=>{if(!confirm('清除服务器上的QQ设置（含AppSecret）？'))return;
+ await fetch('/api/qq',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'clear'})});
+ $('qqSecret').value='';$('qqTargetId').value='';$('qqMsg').textContent='已清除。'};
 window.reviewMd=async(i,ok)=>{const m=curMsgs()[i];if(ok){flow(6);sys('刘年通过 ✅ 作业完成');push('A月','通过了，记完成。');return}
  const why=prompt('不通过原因？');if(!why)return;sys('打回重做：'+why);await work(m.task+'\n【重做要求】'+why)};
 async function answer(q,att){

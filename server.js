@@ -5,6 +5,20 @@
 // 登录：必须登录才能进入，服务端校验。首次设置管理员密码存 auth.json
 //（scrypt 加盐哈希，权限600），登录发 HttpOnly 会话 cookie；未登录访问
 // 页面只给登录页，/api/* 一律 401（登录/设密/状态接口除外）。
+// QQ机器人（官方）：设置存 qq.json（权限600，AppSecret 不回显、不进日志）。
+// 接口按 QQ 开放平台 API v2 文档实现（bot.q.qq.com/wiki/develop/api-v2）：
+// 换 token POST https://bots.qq.com/app/getAppAccessToken {appId,clientSecret}，
+// 之后请求头 Authorization: QQBot <access_token>；发单聊 POST /v2/users/{openid}/messages，
+// 发群聊 POST /v2/groups/{group_openid}/messages（msg_type 0=文本 7=富媒体）；
+// 传文件 POST /v2/{users|groups}/{id}/files {file_type:4,file_data:base64,file_name,srv_send_msg:false}
+// 拿 file_info 再以 msg_type=7 发送。回调 /api/qq/callback：Ed25519 验签
+//（X-Signature-Ed25519 / X-Signature-Timestamp，签名内容 timestamp+原始body，
+// 密钥由 AppSecret 重复拼接截 32 字节作 seed 派生），op=13 地址验证签
+// event_ts+plain_token 应答 {plain_token,signature}，事件应答 {op:12,d:0}。
+// 注意：主动消息（不带 msg_id）受平台额度限制（文档称单聊/群聊每月约4条，
+// 以开放平台后台为准）；目标 openid 不是 QQ 号，只能从回调事件里拿。
+// 以上均待刘年填真 AppSecret 后实测（尤其 api.bot.qq.com 与 api.sgroup.qq.com 域名、
+// file_data 字段、op=13 是否带签名头）。
 const http = require('http');
 const fs = require('fs');
 const path = require('path');
@@ -15,6 +29,10 @@ const INDEX = path.join(__dirname, 'index.html');
 const AUTH_FILE = path.join(__dirname, 'auth.json');
 const CONFIG_FILE = path.join(__dirname, 'config.json');
 const MESSAGES_FILE = path.join(__dirname, 'messages.json');
+const QQ_FILE = path.join(__dirname, 'qq.json');
+const QQ_DEFAULT_APP_ID = '1906831626';
+const QQ_TOKEN_URL = 'https://bots.qq.com/app/getAppAccessToken';
+const QQ_API_BASE = 'https://api.bot.qq.com'; // 待实测：部分资料用 api.sgroup.qq.com
 const IDLE_INTERVAL_MS = Number(process.env.IDLE_INTERVAL_MS) || 10 * 60 * 1000;
 const ROSTER = [
   ['文志强', '队长'], ['Codex', '代码'], ['Claude', '文案'], ['Gemini', '多模态'],
@@ -175,10 +193,129 @@ async function proxy(req, res, kind) {
   });
 }
 
-function readBody(req, cb) {
+function readBody(req, cb, limit) {
   let raw = '';
-  req.on('data', c => { raw += c; if (raw.length > 1024 * 1024) req.destroy(); });
+  req.on('data', c => { raw += c; if (raw.length > (limit || 1024 * 1024)) req.destroy(); });
   req.on('end', () => { try { cb(JSON.parse(raw || '{}')); } catch { cb(null); } });
+}
+function readRaw(req, cb, limit) {
+  const chunks = []; let size = 0;
+  req.on('data', c => { size += c.length; if (size > (limit || 1024 * 1024)) req.destroy(); else chunks.push(c); });
+  req.on('end', () => cb(Buffer.concat(chunks)));
+}
+
+// ---- QQ 机器人（官方 API v2）----
+let qqConfig = readJson(QQ_FILE, null) || {}; // {appId,appSecret,targetType,targetId,lastUserOpenid,lastGroupOpenid,lastEventType,lastEventAt}
+let qqTokenCache = null; // {value,expiresAt,appId} 只存内存
+let qqMsgSeq = 0;
+
+function qqStatus() {
+  return {
+    appId: qqConfig.appId || QQ_DEFAULT_APP_ID,
+    hasSecret: !!qqConfig.appSecret, // 只报有没有，绝不回显 Secret
+    configured: !!(qqConfig.appSecret && qqConfig.targetId),
+    targetType: qqConfig.targetType === 'group' ? 'group' : 'user',
+    targetId: qqConfig.targetId || '',
+    lastUserOpenid: qqConfig.lastUserOpenid || '',
+    lastGroupOpenid: qqConfig.lastGroupOpenid || '',
+    lastEventType: qqConfig.lastEventType || '',
+    lastEventAt: qqConfig.lastEventAt || 0,
+    callbackPath: '/api/qq/callback'
+  };
+}
+function saveQq() { writeJson600(QQ_FILE, qqConfig); }
+
+// Ed25519 密钥派生：AppSecret 的 UTF-8 字节重复拼接截 32 字节作 seed（官方文档算法）
+function qqPrivateKey() {
+  const secret = String(qqConfig.appSecret || '');
+  if (!secret) return null;
+  let seed = Buffer.from(secret, 'utf8');
+  while (seed.length < 32) seed = Buffer.concat([seed, seed]);
+  seed = seed.subarray(0, 32);
+  const der = Buffer.concat([Buffer.from('302e020100300506032b657004220420', 'hex'), seed]);
+  return crypto.createPrivateKey({ key: der, format: 'der', type: 'pkcs8' });
+}
+function qqSign(text) {
+  const key = qqPrivateKey();
+  if (!key) return '';
+  return crypto.sign(null, Buffer.from(String(text), 'utf8'), key).toString('hex');
+}
+function qqVerify(req, rawBody) {
+  const sigHex = String(req.headers['x-signature-ed25519'] || '');
+  const ts = String(req.headers['x-signature-timestamp'] || '');
+  if (!sigHex || !ts) return null; // 无签名头（部分资料称 op=13 验证不带签名，待实测）
+  const tsNum = Number(ts);
+  if (!tsNum || Math.abs(Date.now() / 1000 - tsNum) > 300) return false; // 5分钟防重放
+  try {
+    const pub = crypto.createPublicKey(qqPrivateKey());
+    const msg = Buffer.concat([Buffer.from(ts, 'utf8'), rawBody]);
+    return crypto.verify(null, msg, pub, Buffer.from(sigHex, 'hex'));
+  } catch { return false; }
+}
+
+async function qqAccessToken() {
+  const appId = qqConfig.appId || QQ_DEFAULT_APP_ID;
+  if (qqTokenCache && qqTokenCache.appId === appId && qqTokenCache.expiresAt > Date.now() + 60 * 1000) {
+    return qqTokenCache.value;
+  }
+  if (!qqConfig.appSecret) throw new Error('还没填 AppSecret，先到网站「QQ机器人」设置里填');
+  const r = await fetch(QQ_TOKEN_URL, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ appId, clientSecret: qqConfig.appSecret })
+  });
+  const d = await r.json().catch(() => ({}));
+  if (!r.ok || !d.access_token) {
+    throw new Error('换 QQ access_token 失败 HTTP ' + r.status + (d.message || d.msg ? '：' + (d.message || d.msg) : '（检查 AppID/AppSecret 是否配对）'));
+  }
+  qqTokenCache = { value: d.access_token, appId, expiresAt: Date.now() + (Number(d.expires_in) || 7200) * 1000 };
+  return qqTokenCache.value;
+}
+async function qqApi(pathname, body) {
+  const token = await qqAccessToken();
+  const r = await fetch(QQ_API_BASE + pathname, {
+    method: 'POST',
+    headers: { 'Authorization': 'QQBot ' + token, 'Content-Type': 'application/json' },
+    body: JSON.stringify(body)
+  });
+  const d = await r.json().catch(() => ({}));
+  if (!r.ok || (d.code && d.code !== 0)) {
+    throw new Error('QQ接口失败 HTTP ' + r.status + (d.message || d.msg ? '：' + (d.message || d.msg) : '') + (d.code ? '（code ' + d.code + '）' : ''));
+  }
+  return d;
+}
+function qqTargetPath(kind) { // kind: messages | files
+  const type = qqConfig.targetType === 'group' ? 'groups' : 'users';
+  return '/v2/' + type + '/' + encodeURIComponent(qqConfig.targetId) + '/' + kind;
+}
+async function qqSendText(content) {
+  return qqApi(qqTargetPath('messages'), { content, msg_type: 0, msg_seq: ++qqMsgSeq });
+}
+// 发交付：先传 .md 文件（富媒体）+ 一条文本说明；文件失败则退回文本分段发内容
+async function qqSendDeliverable(title, md, downloadUrl) {
+  if (!qqConfig.targetId) throw new Error('还没填目标群/用户标识（openid），先给机器人发条消息，从回调事件里拿，或在设置里手填');
+  const name = (String(title || '作业').replace(/[\\/:*?"<>|]/g, '').slice(0, 40) || '作业') + '.md';
+  let fileOk = false, fileErr = '';
+  try {
+    const up = await qqApi(qqTargetPath('files'), {
+      file_type: 4, // 4=普通文件
+      file_data: Buffer.from(md, 'utf8').toString('base64'),
+      file_name: name,
+      srv_send_msg: false
+    });
+    if (!up.file_info) throw new Error('上传没返回 file_info');
+    await qqApi(qqTargetPath('messages'), { msg_type: 7, media: { file_info: up.file_info }, msg_seq: ++qqMsgSeq });
+    fileOk = true;
+  } catch (e) { fileErr = e.message; }
+  const note = '📄 团队作业交付：' + (title || name) + (fileOk ? '，文件在上面。' : '（文件发送失败：' + fileErr + '，下面发内容）')
+    + (downloadUrl ? '\n下载链接：' + downloadUrl : '');
+  await qqSendText(note);
+  if (!fileOk) {
+    const chunks = [];
+    for (let i = 0; i < md.length && chunks.length < 3; i += 3500) chunks.push(md.slice(i, i + 3500));
+    for (const c of chunks) await qqSendText(c);
+    if (md.length > 3500 * 3) await qqSendText('（内容太长，只发了前三段，完整版在网站里下载.md）');
+  }
+  return { fileOk, fileErr };
 }
 
 function idleStatus() {
@@ -283,6 +420,31 @@ const server = http.createServer((req, res) => {
     endSession(req, res);
     return sendJson(res, 200, { ok: true });
   }
+  // QQ 回调（开放平台服务器调用，无登录 cookie，靠 Ed25519 验签）
+  if (url === '/api/qq/callback' && req.method === 'POST') {
+    return readRaw(req, raw => {
+      if (!qqConfig.appSecret) return sendJson(res, 503, { error: 'QQ机器人还没配置 AppSecret' });
+      const verified = qqVerify(req, raw);
+      if (verified === false) return sendJson(res, 401, { error: '签名校验不通过' });
+      let body; try { body = JSON.parse(raw.toString('utf8')); } catch { return sendJson(res, 400, { error: 'bad json' }); }
+      if (body.op === 13) { // 回调地址验证：签 event_ts+plain_token
+        const d = body.d || {};
+        return sendJson(res, 200, { plain_token: d.plain_token || '', signature: qqSign(String(d.event_ts || '') + String(d.plain_token || '')) });
+      }
+      if (body.op === 1) return sendJson(res, 200, { op: 11 }); // 心跳
+      // 事件：记下目标 openid，方便设置里一键填（openid 不是 QQ 号）
+      const d = body.d || {};
+      qqConfig.lastEventType = body.t || '';
+      qqConfig.lastEventAt = Date.now();
+      if (d.group_openid) qqConfig.lastGroupOpenid = d.group_openid;
+      const author = d.author || {};
+      if (author.user_openid) qqConfig.lastUserOpenid = author.user_openid;
+      else if (body.t === 'C2C_MESSAGE_CREATE' && author.id) qqConfig.lastUserOpenid = author.id;
+      try { saveQq(); } catch {}
+      console.log('QQ回调事件 ' + (body.t || ('op=' + body.op)) + (verified ? '（验签通过）' : '（无签名头，待实测）'));
+      return sendJson(res, 200, { op: 12, d: 0 });
+    });
+  }
   // 其余 /api/* 未登录一律 401
   if (url.startsWith('/api/') && !user) return sendJson(res, 401, { error: '未登录' });
   if (url === '/api/chat') return proxy(req, res, 'chat');
@@ -291,6 +453,36 @@ const server = http.createServer((req, res) => {
     const since = new URLSearchParams(query || '').get('since') || '';
     const list = since ? bgMessages.filter(m => String(m.id) > since) : bgMessages.slice(-100);
     return sendJson(res, 200, { messages: list, idle: idleStatus() });
+  }
+  if (url === '/api/qq' && req.method === 'GET') return sendJson(res, 200, qqStatus());
+  if (url === '/api/qq' && req.method === 'POST') {
+    return readBody(req, body => {
+      if (!body) return sendJson(res, 400, { error: 'bad json' });
+      if (body.action === 'clear') { qqConfig = { appId: QQ_DEFAULT_APP_ID }; qqTokenCache = null; }
+      else {
+        qqConfig.appId = String(body.appId || QQ_DEFAULT_APP_ID).trim();
+        if (body.appSecret) { qqConfig.appSecret = String(body.appSecret).trim(); qqTokenCache = null; }
+        qqConfig.targetType = body.targetType === 'group' ? 'group' : 'user';
+        qqConfig.targetId = String(body.targetId || '').trim();
+      }
+      try { saveQq(); } catch { return sendJson(res, 500, { error: '保存 QQ 设置失败' }); }
+      sendJson(res, 200, qqStatus()); // 不回显 Secret
+    });
+  }
+  if (url === '/api/qq/test' && req.method === 'POST') {
+    qqTokenCache = null;
+    return qqAccessToken()
+      .then(() => sendJson(res, 200, { ok: true, msg: 'AppID/AppSecret 能换到 access_token' }))
+      .catch(e => sendJson(res, 502, { error: e.message }));
+  }
+  if (url === '/api/qq/send' && req.method === 'POST') {
+    return readBody(req, async body => {
+      if (!body || !body.md) return sendJson(res, 400, { error: '没有要发的作业内容' });
+      try {
+        const r = await qqSendDeliverable(body.title || '', String(body.md), String(body.downloadUrl || ''));
+        sendJson(res, 200, { ok: true, ...r, msg: r.fileOk ? '已发到 QQ（文件+说明）' : '文件没发成，已改发文本内容' });
+      } catch (e) { sendJson(res, 502, { error: e.message }); }
+    }, 8 * 1024 * 1024);
   }
   if (url === '/api/idle' && req.method === 'GET') return sendJson(res, 200, idleStatus());
   if (url === '/api/idle' && req.method === 'POST') {
