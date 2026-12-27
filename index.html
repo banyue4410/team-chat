@@ -1,0 +1,192 @@
+<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>AI TEAM 团队群聊</title><style>
+*{box-sizing:border-box}body{margin:0;font-family:-apple-system,"PingFang SC","Microsoft YaHei",sans-serif;background:#eef1f5;color:#17202b;font-size:17px}
+#app{display:flex;height:100vh;min-width:1080px}
+.rail{width:68px;background:#fff;border-right:1px solid #e3e8ef;display:flex;flex-direction:column;align-items:center;padding:14px 0;gap:22px;font-size:22px;color:#5b6b7d}
+.side{width:340px;background:#fff;border-right:1px solid #e3e8ef;overflow:auto;padding:18px}
+.side h2{font-size:19px;margin:8px 0}.goal{background:#f3f6fa;border-radius:14px;padding:14px;color:#526273}
+.member{display:flex;gap:12px;padding:11px 4px;border-bottom:1px solid #edf1f5;cursor:pointer;align-items:center}
+.av{width:46px;height:46px;border-radius:50%;color:#fff;display:grid;place-items:center;font-weight:700;position:relative;flex:none}
+.av:after{content:"";position:absolute;right:0;bottom:1px;width:11px;height:11px;background:#22c55e;border:2px solid #fff;border-radius:50%}
+.member b{font-size:17px}.member small{display:block;color:#718096;margin-top:2px;line-height:1.35}.tag{color:#2563eb;font-size:13px}.st{margin-left:auto;color:#718096;font-size:14px;white-space:nowrap}
+main{flex:1;display:flex;flex-direction:column;background:#fbfcfe;min-width:640px}
+.head{padding:18px 26px;border-bottom:1px solid #e3e8ef;background:#fff;display:flex;align-items:center;gap:14px}
+.head h1{font-size:26px;margin:0}.sub{color:#718096;margin-top:4px}.badge{background:#dcfce7;color:#15803d;padding:5px 12px;border-radius:99px;font-size:14px}
+.head button,.quick button{border:0;background:#eef2f7;border-radius:99px;padding:10px 16px;font-size:16px;cursor:pointer}
+#flow{display:none;background:#fff;border-bottom:1px solid #e3e8ef;padding:12px 26px;gap:8px;flex-wrap:wrap}
+.step{padding:7px 12px;border-radius:99px;background:#eef2f7;color:#718096;font-size:15px}.step.doing{background:#dbeafe;color:#1d4ed8}.step.done{background:#dcfce7;color:#15803d}
+#msgs{flex:1;overflow:auto;padding:22px 34px}.sys{text-align:center;color:#8a97a8;margin:16px;font-size:15px}
+.msg{display:flex;gap:12px;margin:18px 0;max-width:860px}.msg.me{margin-left:auto;flex-direction:row-reverse}
+.bub{background:#f0f3f7;border-radius:18px;padding:15px 18px;line-height:1.65;white-space:pre-wrap;word-break:break-word}.me .bub{background:#2563eb;color:#fff}
+.who{color:#718096;font-size:14px;margin-bottom:5px}.filecard{border:1px solid #d7e0ec;background:#fff;color:#17202b;border-radius:12px;padding:12px;margin-top:8px}
+.mdcard{background:#fff;border:1px solid #d7e0ec;border-radius:16px;padding:16px;margin-top:8px;color:#17202b}.mdcard pre{white-space:pre-wrap;max-height:420px;overflow:auto;background:#f7f9fc;padding:14px;border-radius:12px}
+.mdcard button,.primary{background:#2563eb;color:#fff;border:0;border-radius:99px;padding:10px 18px;font-size:16px;cursor:pointer;margin-right:8px}.ghost{background:#eef2f7!important;color:#17202b!important}
+.foot{padding:14px 24px 20px;background:#fff;border-top:1px solid #e3e8ef}.quick{display:flex;gap:10px;margin-bottom:12px;flex-wrap:wrap}
+.row{display:flex;gap:12px}.row textarea{flex:1;font-size:18px;padding:14px 18px;border:1px solid #d7e0ec;border-radius:16px;resize:none;height:58px}
+#send{background:#2563eb;color:#fff;border:0;border-radius:16px;padding:0 34px;font-size:19px;cursor:pointer}.hint{color:#8a97a8;font-size:14px;margin-top:8px}
+#attachBtn{font-size:24px;background:#eef2f7;border:0;border-radius:16px;padding:0 18px;cursor:pointer}
+#newBtn{position:absolute;right:36px;bottom:150px;display:none;z-index:5}
+dialog{border:0;border-radius:20px;padding:26px;width:min(560px,92vw);font-size:17px}dialog input{width:100%;padding:13px;margin:6px 0 14px;border:1px solid #d7e0ec;border-radius:12px;font-size:17px}
+@media(max-width:900px){body{overflow-x:auto}#app{min-width:1080px}}
+</style></head><body>
+<div id="app">
+ <div class="rail"><div>🐱</div><div>💬</div><div>🔍</div><div>📄</div><div>💡</div><div>✅</div><div>👥</div><div style="margin-top:auto">⚙️</div></div>
+ <aside class="side"><div class="goal" id="goalBox">还没定目标。点「设置」，给团队一个方向。</div>
+ <h2 id="memberTitle">成员</h2><div id="members"></div></aside>
+ <main>
+  <div class="head"><div><h1 id="title">团队群聊</h1><div class="sub" id="subtitle"></div></div>
+   <span class="badge" id="apiBadge">API未接入</span><span style="flex:1"></span>
+   <button id="idleBtn">暂停闲聊</button><button id="apiBtn">接入API</button><button id="backBtn" style="display:none">返回群聊</button></div>
+  <div id="flow"></div>
+  <div id="msgs"></div><button id="newBtn" class="primary">有新消息 ↓</button>
+  <div class="foot"><div class="quick"><button data-q="@全员报数">@全员报数</button><button id="cardBtn">发任务卡</button><button id="atBtn">@成员</button><button id="goalBtn">定目标</button></div>
+   <div id="pendingFile"></div>
+   <div class="row"><button id="attachBtn" title="上传文件">📎</button><input type="file" id="fileInput" hidden accept=".txt,.md,.csv,.json,.js,.ts,.py,.html,.css,.log,image/*">
+   <textarea id="input" placeholder="定目标、派活，或 @成员点名..."></textarea><button id="send">发送</button></div>
+   <div class="hint">回车发送，Shift+回车换行。说「干活/工作」才操作，平时他们自己聊天。附件文本≤2MB、图片≤5MB，只在本机读取不存服务端。</div></div>
+ </main></div>
+
+<dialog id="apiDlg"><h2>接入 API（只填一次，全队共用）</h2>
+<label>Base URL<input id="baseUrl"></label><label>模型<input id="model"></label>
+<label>API Key<input id="apiKey" type="password" placeholder="只存本浏览器"></label>
+<div id="apiMsg"></div><p><button class="primary" id="testBtn">测试连接/获取模型</button>
+<button class="primary" id="saveApi">保存</button><button class="primary ghost" id="clearApi">清除Key</button>
+<button class="primary ghost" onclick="apiDlg.close()">关闭</button></p><div id="modelList"></div></dialog>
+
+<script>
+const MEMBERS=[
+["刘年","主人","主人·老板·定目标、拍板","#2563eb"],["A月","秘书","秘书·调度·查漏补缺、默认首回","#db2777"],
+["文志强","队长","队长·统筹分工","#7c3aed"],["Codex","代码","代码工程·写代码查问题","#111827"],
+["Claude","文案","文案策划·写作表达","#c65a3a"],["Gemini","多模态","多模态·图文理解","#3b6fe0"],
+["Grok","热点","热点情报·趋势","#22252b"],["DeepSeek","推理","深度推理·逻辑分析","#2456c8"],
+["豆包","日常","日常助手·生活问题","#e0453a"],["Perplexity","检索","资料检索·查证来源","#0e7490"],
+["贺景行","网络安全","渗透测试/网络安全·只做合法授权与防御","#334155"],["孟子涵","设计","视觉设计·海报界面","#db2777"],
+["唐子轩","数据","数据分析·表格统计","#0891b2"],["姜子墨","运营","运营增长·推广","#ea580c"],
+["汤海蓝","国内副业","国内副业·平台任务","#16a34a"],["邓天宇","海外副业","海外副业·美元平台","#15803d"],
+["尹晓红","国内薅羊毛","国内薅羊毛·好价线报","#ca8a04"],["丁俊杰","海外薅羊毛","海外薅羊毛·免费额度","#a16207"],
+["石雪梅","产品","产品经理·需求规划","#7c3aed"],["董秀英","审查","审查质检·风险复核","#475569"],
+["薛晓红","视频","视频制作·脚本剪辑","#dc2626"],["曹星月","翻译","翻译润色·中英互译","#0d9488"],
+["雷雨欣","财务","财务记账·预算","#b45309"],["萧一博","法律","法律常识·合同风险","#1e40af"],
+["莫子轩","学习","学习辅导·讲解练习","#65a30d"]];
+const $=id=>document.getElementById(id);
+let cfg=JSON.parse(localStorage.getItem('tc_cfg')||'{"baseUrl":"https://day666.ggff.net/v1","model":"deepseek-chat","apiKey":""}');
+let msgs=JSON.parse(localStorage.getItem('tc_msgs')||'[]');
+let dms=JSON.parse(localStorage.getItem('tc_dms')||'{}');
+let goal=localStorage.getItem('tc_goal')||'';let dmTarget=null,pending=null,idleOn=true,busy=false;
+const save=()=>{localStorage.setItem('tc_msgs',JSON.stringify(msgs.slice(-300)));localStorage.setItem('tc_dms',JSON.stringify(dms))};
+const esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+function renderMembers(){$('memberTitle').textContent='成员 · '+MEMBERS.length+'人';
+ $('members').innerHTML=MEMBERS.map((m,i)=>`<div class="member" data-i="${i}"><div class="av" style="background:${m[3]}">${esc(m[0][0])}</div>
+ <div><b>${esc(m[0])}</b> <span class="tag">${i===0?'主人':i===1?'已接入':'专精'}</span><small>${esc(m[2])}</small></div><span class="st">${i===0?'在线':'待命'}</span></div>`).join('');
+ document.querySelectorAll('.member').forEach(el=>el.onclick=()=>{const m=MEMBERS[+el.dataset.i];if(m[0]==='刘年')return;dmTarget=m;render()});}
+function curMsgs(){return dmTarget?(dms[dmTarget[0]]||[]):msgs}
+function render(){renderMembers();
+ $('title').textContent=dmTarget?('私聊 · '+dmTarget[0]+'（'+dmTarget[1]+'）'):'团队群聊';
+ $('subtitle').textContent=dmTarget?dmTarget[2]:(MEMBERS.length+'人 · '+MEMBERS.length+'在线 · '+(goal?'当前目标：'+goal:'还没定当前目标')+' · '+msgs.length+'条消息');
+ $('goalBox').textContent=goal?('当前目标：'+goal):'还没定目标。点「设置」，给团队一个方向。';
+ $('apiBadge').textContent=cfg.apiKey?'API已接入':'API未接入';$('backBtn').style.display=dmTarget?'':'none';
+ const nearBottom=$('msgs').scrollHeight-$('msgs').scrollTop-$('msgs').clientHeight<160;
+ $('msgs').innerHTML=curMsgs().map((m,idx)=>m.sys?`<div class="sys">${esc(m.text)}</div>`:
+  `<div class="msg ${m.who==='刘年'?'me':''}"><div class="av" style="background:${(MEMBERS.find(x=>x[0]===m.who)||[])[3]||'#64748b'}">${esc(m.who[0])}</div>
+   <div><div class="who">${esc(m.who)} ${m.role?'· '+esc(m.role):''} ${esc(m.time||'')}</div><div class="bub">${esc(m.text)}
+   ${m.file?`<div class="filecard">📎 ${esc(m.file.name)}（${esc(m.file.size)}）${m.file.img?`<br><img src="${m.file.img}" style="max-width:320px;border-radius:10px">`:''}</div>`:''}
+   ${m.md?`<div class="mdcard"><b>📄 作业MD（待你审核）</b><pre>${esc(m.md)}</pre>
+     <button onclick="dlMd(${idx})">下载.md</button><button onclick="reviewMd(${idx},true)">通过</button>
+     <button class="ghost" onclick="reviewMd(${idx},false)">不通过重做</button></div>`:''}
+   </div></div></div>`).join('');
+ if(nearBottom)$('msgs').scrollTop=$('msgs').scrollHeight;else $('newBtn').style.display='block';save();}
+$('msgs').onscroll=()=>{if($('msgs').scrollHeight-$('msgs').scrollTop-$('msgs').clientHeight<160)$('newBtn').style.display='none'};
+$('newBtn').onclick=()=>{$('msgs').scrollTop=$('msgs').scrollHeight;$('newBtn').style.display='none'};
+const now=()=>new Date().toTimeString().slice(0,5);
+function push(who,text,extra={}){const m={who,role:(MEMBERS.find(x=>x[0]===who)||[])[1]||'',text,time:now(),...extra};
+ if(dmTarget&&who!=='刘年'||dmTarget&&extra.dm){(dms[dmTarget[0]]=dms[dmTarget[0]]||[]).push(m)}else if(dmTarget){(dms[dmTarget[0]]=dms[dmTarget[0]]||[]).push(m)}else msgs.push(m);render();return m}
+function sys(text){msgs.push({sys:1,text});render()}
+const STEPS=['收到任务','全员表态报概率','秘书定人/组队','执行中','生成MD','待刘年审核','通过/打回重做'];
+function flow(i){$('flow').style.display='flex';$('flow').innerHTML=STEPS.map((s,j)=>`<span class="step ${j<i?'done':j===i?'doing':''}">${j<i?'✓ ':j===i?'▶ ':'○ '}${s}</span>`).join('')}
+async function api(messages){
+ const r=await fetch('/api/chat',{method:'POST',headers:{'Content-Type':'application/json'},
+ body:JSON.stringify({baseUrl:cfg.baseUrl,apiKey:cfg.apiKey,model:cfg.model,messages})});
+ const d=await r.json().catch(()=>({}));if(!r.ok)throw new Error(d.error?.message||d.message||d.error||('HTTP '+r.status));
+ return d.choices?.[0]?.message?.content||''}
+const RULES='规则：每人自主意识精通一方面；能做抢、做不了直说；国内只推国内、国外只推国外；薅羊毛/副业优先不实名免绑卡，要家庭地址一律排除，标来源条件截止实名/绑卡/地址；渗透只做合法授权与防御，非法攻击拒绝；不保证收益。';
+async function work(task,att){
+ if(!cfg.apiKey){push('A月','还没接入API。点右上「接入API」填一次Key，全队共用，填完我再派活。');return}
+ flow(0);sys('流程：收到任务');flow(1);sys('流程：全员表态报概率中…');
+ const roster=MEMBERS.slice(2).map(m=>m[0]+'('+m[1]+')').join('、');
+ let stance;
+ try{stance=await api([{role:'system',content:'你是AI团队调度模拟。'+RULES+'队员：'+roster+'。针对任务输出JSON数组，每人一条：{"name":"","can":true/false,"prob":0-100,"say":"我精通X，能干Y部分/做不了因为Z"}。只输出JSON。'},
+ {role:'user',content:task+(att?.text?'\n附件《'+att.name+'》内容：\n'+att.text.slice(0,12000):'')}])}catch(e){push('A月','表态失败：'+e.message);return}
+ let arr=[];try{arr=JSON.parse(stance.match(/\[[\s\S]*\]/)[0])}catch{push('A月',stance);return}
+ arr.sort((a,b)=>b.prob-a.prob);
+ for(const a of arr.slice(0,8))push(a.name,`${a.say}（完成概率 ${a.prob}%）`);
+ const able=arr.filter(a=>a.can&&a.prob>=40);
+ flow(2);
+ if(!able.length){push('A月','全员评估：这个做不了。原因见上面表态，我给替代方案：拆小一点、或你补关键信息/本人操作那一步。');flow(6);return}
+ const team=able.slice(0,(able[0].prob<75&&able[1])?2:1);
+ push('A月','定人：'+team.map(a=>a.name).join(' + ')+(team.length>1?' 组队分工':' 牵头')+'，开干。');
+ flow(3);sys('流程：执行中（'+team.map(a=>a.name).join('、')+'）');
+ let parts=[];
+ for(const a of team){const m=MEMBERS.find(x=>x[0]===a.name);
+  const userContent=att?.img?[{type:'text',text:task},{type:'image_url',image_url:{url:att.img}}]:task+(att?.text?'\n附件内容：\n'+att.text.slice(0,16000):'');
+  try{parts.push('## '+a.name+'（'+(m?m[1]:'')+'）\n'+await api([
+   {role:'system',content:`你是${a.name}，精通${m?m[2]:''}，自主意识，像真人同事。${RULES}认真完成你负责的部分，详细可落地。`},
+   {role:'user',content:userContent}]))}
+  catch(e){parts.push('## '+a.name+'\n执行失败：'+e.message+(att?.img?'（模型可能不支持图片，换多模态模型再试）':''))}}
+ flow(4);
+ const md=`# 作业：${task}\n\n- 执行：${team.map(a=>a.name).join(' + ')}\n- 时间：${new Date().toLocaleString('zh-CN')}\n\n## 究竟能干嘛\n${team.map(a=>a.name+'：'+a.say+'（概率'+a.prob+'%）').join('\n')}\n\n## 成果\n${parts.join('\n\n')}\n\n## 怎么用\n按成果步骤直接用；不满意点「不通过重做」写原因，原班人马改新版。\n`;
+ flow(5);push(team[0].name,'作业交了，MD在下面，你审核。通过才算完成。',{md,task});sys('流程：待刘年审核');}
+window.dlMd=i=>{const m=curMsgs()[i];const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([m.md],{type:'text/markdown'}));a.download='作业.md';a.click()};
+window.reviewMd=async(i,ok)=>{const m=curMsgs()[i];if(ok){flow(6);sys('刘年通过 ✅ 作业完成');push('A月','通过了，记完成。');return}
+ const why=prompt('不通过原因？');if(!why)return;sys('打回重做：'+why);await work(m.task+'\n【重做要求】'+why)};
+async function answer(q,att){
+ if(!cfg.apiKey){push('A月','先接入API我才能真答。点右上「接入API」填一次Key。');return}
+ const target=dmTarget||MEMBERS[1];
+ try{const userContent=att?.img?[{type:'text',text:q},{type:'image_url',image_url:{url:att.img}}]:q+(att?.text?'\n附件内容：\n'+att.text.slice(0,16000):'');
+ push(target[0],await api([{role:'system',content:`你是${target[0]}（${target[2]}），像真人同事自然回答。${RULES}`},{role:'user',content:userContent}]))}
+ catch(e){push(target[0],'回答失败：'+e.message+(att?.img?'（模型可能不支持图片）':''))}}
+async function send(){const t=$('input').value.trim();if(!t&&!pending)return;$('input').value='';
+ const att=pending;pending=null;$('pendingFile').innerHTML='';
+ push('刘年',t||'看下这个文件',att?{file:{name:att.name,size:att.size,img:att.img}}:{});
+ if(busy)return;busy=true;
+ try{
+  if(t.includes('@全员报数')){for(const m of MEMBERS.slice(1,10))push(m[0],'在，'+m[2]+'，待命。')}
+  else if(/干活|工作|派活|任务卡|谁能做|帮我做|做一下/.test(t)||att)await work(t,att);
+  else await answer(t,att);
+ }finally{busy=false}}
+$('send').onclick=send;$('input').onkeydown=e=>{if(e.key==='Enter'&&!e.shiftKey){e.preventDefault();send()}};
+document.querySelectorAll('[data-q]').forEach(b=>b.onclick=()=>{$('input').value=b.dataset.q;send()});
+$('cardBtn').onclick=()=>{$('input').value='干活：';$('input').focus()};
+$('atBtn').onclick=()=>{$('input').value='@';$('input').focus()};
+$('goalBtn').onclick=()=>{const g=prompt('当前目标？',goal);if(g!==null){goal=g;localStorage.setItem('tc_goal',g);sys('目标已定：'+g);render()}};
+$('backBtn').onclick=()=>{dmTarget=null;render()};
+$('attachBtn').onclick=()=>$('fileInput').click();
+$('fileInput').onchange=async e=>{const f=e.target.files[0];if(!f)return;
+ const isImg=f.type.startsWith('image/');const lim=isImg?5*1024*1024:2*1024*1024;
+ if(f.size>lim){alert('文件太大：'+(isImg?'图片≤5MB':'文本≤2MB'));return}
+ pending={name:f.name,size:(f.size/1024).toFixed(1)+'KB'};
+ if(isImg)pending.img=await new Promise(r=>{const fr=new FileReader();fr.onload=()=>r(fr.result);fr.readAsDataURL(f)});
+ else pending.text=await f.text();
+ $('pendingFile').innerHTML=`<div class="filecard">📎 ${esc(f.name)} 已选，发送后队员分析</div>`;e.target.value=''};
+$('apiBtn').onclick=()=>{$('baseUrl').value=cfg.baseUrl;$('model').value=cfg.model;$('apiKey').value=cfg.apiKey;$('apiDlg').showModal()};
+$('saveApi').onclick=()=>{cfg={baseUrl:$('baseUrl').value.trim(),model:$('model').value.trim(),apiKey:$('apiKey').value.trim()};
+ localStorage.setItem('tc_cfg',JSON.stringify(cfg));$('apiMsg').textContent='已保存，全队共用。';render()};
+$('clearApi').onclick=()=>{cfg.apiKey='';localStorage.setItem('tc_cfg',JSON.stringify(cfg));$('apiKey').value='';render()};
+$('testBtn').onclick=async()=>{cfg={baseUrl:$('baseUrl').value.trim(),model:$('model').value.trim(),apiKey:$('apiKey').value.trim()};
+ try{const r=await fetch('/api/models',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(cfg)});
+ const d=await r.json();if(!r.ok)throw new Error(d.error?.message||d.message||('HTTP '+r.status));
+ const ids=(d.data||[]).map(x=>x.id);$('apiMsg').textContent='连接成功，'+ids.length+'个模型，点选填入：';
+ $('modelList').innerHTML=ids.slice(0,40).map(id=>`<button class="quick" onclick="document.getElementById('model').value='${esc(id)}'">${esc(id)}</button>`).join(' ')}
+ catch(e){$('apiMsg').textContent='连接失败：'+e.message}};
+const IDLE=[['尹晓红','今天国内线报我先盯着，有不实名免绑卡的我发群里。'],['丁俊杰','海外免费额度我也在扫，要地址的直接排除。'],
+['Grok','今天热点我整理中，谁要选题喊我。'],['汤海蓝','国内副业今天看看新任务，垫付押金的都是坑别碰。'],
+['邓天宇','海外美元任务我盯着，免绑卡优先。'],['Codex','我待命，报错丢过来就行。'],['Claude','文案选题我先想几个，老板说干活我就出稿。']];
+let idleIdx=0;
+async function idleRound(){if(!idleOn||busy||dmTarget)return;
+ if(cfg.apiKey){try{const t=await api([{role:'system',content:'模拟AI团队群聊闲聊，3-4位队员各说一句讨论今天有什么（热点/副业/薅羊毛/专精见闻），像真人。格式每行「名字：话」。队员：'+MEMBERS.slice(2).map(m=>m[0]+'('+m[1]+')').join('、')},
+ {role:'user',content:'今天是'+new Date().toLocaleDateString('zh-CN')+'，聊一轮。'}]);
+ for(const line of t.split('\n')){const m=line.match(/^(.+?)[:：](.+)$/);if(m&&MEMBERS.some(x=>x[0]===m[1].trim()))push(m[1].trim(),m[2].trim())}return}catch{}}
+ const [n,s]=IDLE[idleIdx++%IDLE.length];push(n,s)}
+$('idleBtn').onclick=()=>{idleOn=!idleOn;$('idleBtn').textContent=idleOn?'暂停闲聊':'继续闲聊'};
+render();if(!msgs.length)sys('群聊已建好 · 平时自己聊天，说干活才操作');
+setTimeout(idleRound,1500);setInterval(idleRound,90000);
+</script></body></html>
