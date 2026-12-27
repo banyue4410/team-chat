@@ -54,7 +54,7 @@ dialog{border:0;border-radius:20px;padding:26px;width:min(560px,92vw);font-size:
  <main>
   <div class="head"><div><h1 id="title">团队群聊</h1><div class="sub" id="subtitle"></div></div>
    <span class="badge" id="apiBadge">API未接入</span><span style="flex:1"></span>
-   <button id="idleBtn">暂停闲聊</button><button id="apiBtn">接入API</button><button id="logoutBtn">退出登录</button><button id="backBtn" style="display:none">返回群聊</button></div>
+   <button id="idleBtn">暂停闲聊</button><button id="bgIdleBtn">开启后台闲聊</button><button id="apiBtn">接入API</button><button id="logoutBtn">退出登录</button><button id="backBtn" style="display:none">返回群聊</button></div>
   <div id="flow"></div>
   <div id="msgs"></div><button id="newBtn" class="primary">有新消息 ↓</button>
   <div class="foot"><div class="quick"><button data-q="@全员报数">@全员报数</button><button id="cardBtn">发任务卡</button><button id="atBtn">@成员</button><button id="goalBtn">定目标</button></div>
@@ -67,6 +67,7 @@ dialog{border:0;border-radius:20px;padding:26px;width:min(560px,92vw);font-size:
 <dialog id="apiDlg"><h2>接入 API（只填一次，全队共用）</h2>
 <label>Base URL<input id="baseUrl"></label><label>模型<input id="model"></label>
 <label>API Key<input id="apiKey" type="password" placeholder="只存本浏览器"></label>
+<p class="hint">点「开启后台闲聊」后，配置会存到服务器本地（不回显），关了页面他们也每10分钟自己聊一轮；可随时暂停。</p>
 <div id="apiMsg"></div><p><button class="primary" id="testBtn">测试连接/获取模型</button>
 <button class="primary" id="saveApi">保存</button><button class="primary ghost" id="clearApi">清除Key</button>
 <button class="primary ghost" onclick="apiDlg.close()">关闭</button></p><div id="modelList"></div></dialog>
@@ -198,18 +199,36 @@ $('testBtn').onclick=async()=>{cfg={baseUrl:$('baseUrl').value.trim(),model:$('m
 const IDLE=[['尹晓红','今天国内线报我先盯着，有不实名免绑卡的我发群里。'],['丁俊杰','海外免费额度我也在扫，要地址的直接排除。'],
 ['Grok','今天热点我整理中，谁要选题喊我。'],['汤海蓝','国内副业今天看看新任务，垫付押金的都是坑别碰。'],
 ['邓天宇','海外美元任务我盯着，免绑卡优先。'],['Codex','我待命，报错丢过来就行。'],['Claude','文案选题我先想几个，老板说干活我就出稿。']];
-let idleIdx=0;
-async function idleRound(){if(!idleOn||busy||dmTarget)return;
- if(cfg.apiKey){try{const t=await api([{role:'system',content:'模拟AI团队群聊闲聊，3-4位队员各说一句讨论今天有什么（热点/副业/薅羊毛/专精见闻），像真人。格式每行「名字：话」。队员：'+MEMBERS.slice(2).map(m=>m[0]+'('+m[1]+')').join('、')},
+let idleIdx=0,bgEnabled=false,lastBgId='';
+function bgBtnText(){$('bgIdleBtn').textContent=bgEnabled?'暂停后台闲聊':'开启后台闲聊'}
+async function loadBg(){try{const r=await fetch('/api/messages'+(lastBgId?'?since='+encodeURIComponent(lastBgId):''));
+ if(!r.ok)return;const d=await r.json();bgEnabled=!!(d.idle&&d.idle.enabled);bgBtnText();
+ const seen=new Set(msgs.map(m=>m.bgId).filter(Boolean));let added=false;
+ for(const m of (d.messages||[])){lastBgId=String(m.id);if(seen.has(m.id))continue;
+  msgs.push({who:m.who,role:m.role,text:m.text,time:m.time,bgId:m.id});added=true}
+ if(added&&!dmTarget)render();else if(added)save();}catch{}}
+$('bgIdleBtn').onclick=async()=>{
+ if(bgEnabled){try{await fetch('/api/idle',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'pause'})});
+  bgEnabled=false;bgBtnText();sys('后台闲聊已暂停，他们不再自己聊了。')}catch{sys('暂停失败，服务器没响应。')}return}
+ if(!cfg.apiKey){push('A月','先点「接入API」填一次Key，再开启后台闲聊。');return}
+ try{const r=await fetch('/api/idle',{method:'POST',headers:{'Content-Type':'application/json'},
+  body:JSON.stringify({action:'enable',baseUrl:cfg.baseUrl,apiKey:cfg.apiKey,model:cfg.model})});
+  const d=await r.json().catch(()=>({}));if(!r.ok)throw new Error(d.error||('HTTP '+r.status));
+  bgEnabled=true;bgBtnText();sys('后台闲聊已开启：不用打开页面，他们每10分钟自己聊一轮、互相讨论争论，你回来就能看记录。');
+  setTimeout(loadBg,8000);}catch(e){sys('开启后台闲聊失败：'+e.message+'（后台闲聊需服务器版部署）')}};
+async function idleRound(){if(!idleOn||busy||dmTarget||bgEnabled)return;
+ if(cfg.apiKey){try{const t=await api([{role:'system',content:'模拟AI团队群聊闲聊，3-4位队员讨论今天有什么（热点/副业/薅羊毛/专精见闻），像真人同事：观点不一样，有人反驳互相争论，就事论事不吵架，后面接前面人的话。格式每行「名字：话」。队员：'+MEMBERS.slice(2).map(m=>m[0]+'('+m[1]+')').join('、')},
  {role:'user',content:'今天是'+new Date().toLocaleDateString('zh-CN')+'，聊一轮。'}]);
  for(const line of t.split('\n')){const m=line.match(/^(.+?)[:：](.+)$/);if(m&&MEMBERS.some(x=>x[0]===m[1].trim()))push(m[1].trim(),m[2].trim())}return}catch{}}
  const [n,s]=IDLE[idleIdx++%IDLE.length];push(n,s)}
 $('idleBtn').onclick=()=>{idleOn=!idleOn;$('idleBtn').textContent=idleOn?'暂停闲聊':'继续闲聊'};
 let started=false;
-function enterApp(){if(started)return;started=true;$('login').style.display='none';
- render();if(!msgs.length)sys('群聊已建好 · 平时自己聊天，说干活才操作');
- sys('欢迎回来，刘年 👋');
+async function enterApp(){if(started)return;started=true;$('login').style.display='none';
+ render();await loadBg(); // 先加载服务器后台闲聊历史
+ if(!msgs.length)sys('群聊已建好 · 平时自己聊天，说干活才操作');
+ sys('欢迎回来，刘年 👋'+(bgEnabled?' 后台闲聊开着，他们一直在自己聊。':''));
  const w=$('welcome');w.style.display='block';setTimeout(()=>w.style.display='none',3200);
+ setInterval(loadBg,30000); // 轮询后台新消息
  setTimeout(idleRound,1500);setInterval(idleRound,90000);}
 async function hashPw(salt,pw){try{const b=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(salt+':'+pw));
  return [...new Uint8Array(b)].map(x=>x.toString(16).padStart(2,'0')).join('')}
