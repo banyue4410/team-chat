@@ -30,6 +30,11 @@ const AUTH_FILE = path.join(__dirname, 'auth.json');
 const CONFIG_FILE = path.join(__dirname, 'config.json');
 const MESSAGES_FILE = path.join(__dirname, 'messages.json');
 const QQ_FILE = path.join(__dirname, 'qq.json');
+const UPLOAD_DIR = path.join(__dirname, 'uploads');
+const FILES_FILE = path.join(__dirname, 'uploads.json');
+const MAX_UPLOAD = 1024*1024*1024; // 1GB
+try{fs.mkdirSync(UPLOAD_DIR,{recursive:true})}catch{}
+let fileMeta = readJson(FILES_FILE, []); if(!Array.isArray(fileMeta)) fileMeta=[];
 const QQ_DEFAULT_APP_ID = '1906831626';
 const QQ_TOKEN_URL = 'https://bots.qq.com/app/getAppAccessToken';
 const QQ_API_BASE = 'https://api.bot.qq.com'; // 待实测：部分资料用 api.sgroup.qq.com
@@ -145,6 +150,9 @@ $('loginPass2').onkeydown=e=>{if(e.key==='Enter')doLogin()};
 </script></body></html>`;
 
 let idleConfig = readJson(CONFIG_FILE, null); // {baseUrl,apiKey,model,enabled,lastIdleAt}
+// 后台闲聊默认自动开启：只要存过API配置且没被明确暂停，服务器启动就自己聊，不用打开页面
+if(idleConfig && idleConfig.apiKey && idleConfig.enabled!==false){idleConfig.enabled=true;}
+if(idleConfig && idleConfig.apiKey && idleConfig.enabled){setTimeout(()=>{if(Date.now()-(idleConfig.lastIdleAt||0)>=IDLE_INTERVAL_MS)idleRound()},5000);}
 let bgMessages = readJson(MESSAGES_FILE, []);
 if (!Array.isArray(bgMessages)) bgMessages = [];
 let idleRunning = false;
@@ -447,6 +455,48 @@ const server = http.createServer((req, res) => {
   }
   // 其余 /api/* 未登录一律 401
   if (url.startsWith('/api/') && !user) return sendJson(res, 401, { error: '未登录' });
+
+  // ---- 文件上传（流式，最大1GB，需登录，存 uploads/）----
+  if (url === '/api/upload' && req.method === 'POST') {
+    const name = String(new URLSearchParams(query||'').get('name')||'file').slice(0,180);
+    const safe = name.replace(/[\\/:*?"<>|\x00-\x1f]/g,'_') || 'file';
+    const id = Date.now().toString(36)+crypto.randomBytes(6).toString('hex');
+    const dest = path.join(UPLOAD_DIR, id+'-'+safe);
+    const declared = Number(req.headers['content-length']||0);
+    if (declared > MAX_UPLOAD) return sendJson(res,413,{error:'文件超过1GB上限'});
+    let size=0, aborted=false;
+    const ws = fs.createWriteStream(dest);
+    req.on('data',c=>{size+=c.length; if(size>MAX_UPLOAD && !aborted){aborted=true; ws.destroy(); try{fs.unlinkSync(dest)}catch{} sendJson(res,413,{error:'文件超过1GB上限'}); req.destroy();}});
+    req.pipe(ws);
+    ws.on('finish',()=>{ if(aborted) return;
+      const meta={id,name:safe,size,ts:Date.now(),type:String(req.headers['content-type']||'')};
+      fileMeta.unshift(meta); fileMeta=fileMeta.slice(0,500);
+      try{writeJson600(FILES_FILE,fileMeta)}catch{}
+      sendJson(res,200,{ok:true,file:meta}); });
+    ws.on('error',e=>{ if(!aborted) sendJson(res,500,{error:'保存文件失败: '+e.message}); });
+    req.on('error',()=>{ try{ws.destroy();fs.unlinkSync(dest)}catch{} });
+    return;
+  }
+  if (url === '/api/files' && req.method === 'GET') return sendJson(res,200,{files:fileMeta});
+  if (url.startsWith('/api/files/')) {
+    const id = decodeURIComponent(url.slice('/api/files/'.length));
+    const meta = fileMeta.find(f=>f.id===id);
+    if (!meta) return sendJson(res,404,{error:'文件不存在'});
+    const fp = path.join(UPLOAD_DIR, meta.id+'-'+meta.name);
+    if (req.method === 'GET') {
+      fs.stat(fp,(err,st)=>{ if(err) return sendJson(res,404,{error:'文件已丢失'});
+        res.writeHead(200,{'Content-Type':meta.type||'application/octet-stream','Content-Length':st.size,
+          'Content-Disposition':"attachment; filename*=UTF-8''"+encodeURIComponent(meta.name)});
+        fs.createReadStream(fp).pipe(res); });
+      return;
+    }
+    if (req.method === 'DELETE') {
+      try{fs.unlinkSync(fp)}catch{}
+      fileMeta=fileMeta.filter(f=>f.id!==id);
+      try{writeJson600(FILES_FILE,fileMeta)}catch{}
+      return sendJson(res,200,{ok:true});
+    }
+  }
   if (url === '/api/chat') return proxy(req, res, 'chat');
   if (url === '/api/models') return proxy(req, res, 'models');
   if (url === '/api/messages' && req.method === 'GET') {
@@ -519,4 +569,5 @@ const server = http.createServer((req, res) => {
   res.end('404');
 });
 
+server.requestTimeout=0; server.headersTimeout=0;
 server.listen(PORT, () => console.log('team-chat listening on ' + PORT));
