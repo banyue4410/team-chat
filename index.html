@@ -36,7 +36,7 @@ main{flex:1;display:flex;flex-direction:column;background:#fff;min-width:640px;m
 dialog{border:0;border-radius:20px;padding:26px;width:min(560px,92vw);font-size:17px}dialog input,dialog select{width:100%;padding:13px;margin:6px 0 14px;border:1px solid #d7e0ec;border-radius:12px;font-size:17px;background:#fff}
 #menuBtn{display:none;font-size:22px!important;padding:6px 10px!important}
 #panel{display:none;width:min(380px,86vw);flex:none;background:#fff;border-right:1px solid #e7e7e9;overflow:auto;padding:16px}
-#panel.show{display:block}#panel h2{font-size:19px;margin:2px 0 12px}#panel input[type=search]{width:100%;padding:11px 14px;border:1px solid #d7e0ec;border-radius:12px;font-size:16px;margin-bottom:10px}
+#panel.show{display:block}#panel.wide{width:min(780px,62vw)}#panel input[type=text],#panel textarea,#panel select{width:100%;padding:9px 11px;border:1px solid #d7e0ec;border-radius:10px;font-size:15px;margin:4px 0 8px;background:#fff}#panel textarea{min-height:64px;resize:vertical}.pt-sec{border-top:1px solid #e7e7e9;margin-top:14px;padding-top:10px}.pt-sec h3{margin:4px 0 8px;font-size:17px}.pt-row{display:flex;gap:8px}.pt-row>*{flex:1}.lvl{font-weight:700}.lvl-严重{color:#b91c1c}.lvl-高{color:#dc2626}.lvl-中{color:#d97706}.lvl-低{color:#2563eb}.lvl-提示{color:#64748b}.authbox{background:#fff7ed;border:1px solid #fed7aa;border-radius:12px;padding:11px;line-height:1.55}#panel h2{font-size:19px;margin:2px 0 12px}#panel input[type=search]{width:100%;padding:11px 14px;border:1px solid #d7e0ec;border-radius:12px;font-size:16px;margin-bottom:10px}
 .pitem{padding:11px 10px;border-bottom:1px solid #eee;cursor:pointer;font-size:15px;line-height:1.5}.pitem:hover{background:#f7f9fc}
 .pitem button{background:#2563eb;color:#fff;border:0;border-radius:99px;padding:6px 13px;cursor:pointer;margin:6px 6px 0 0;font-size:14px}
 .pitem button.ghost{background:#eef2f7;color:#17202b}
@@ -74,6 +74,7 @@ dialog{border:0;border-radius:20px;padding:26px;width:min(560px,92vw);font-size:
 <button data-view="goal" title="当前目标">◎<small>目标</small></button>
 <button data-view="review" title="待审核作业">▤<small>审核</small></button>
 <button data-view="files" title="文件">📁<small>文件</small></button>
+<button data-view="pentest" title="渗透工作台">🛡<small>渗透</small></button>
 <button data-view="members" title="成员">👥<small>成员</small></button>
 <button data-view="settings" title="设置" style="margin-top:auto">⚙<small>设置</small></button>
 </div>
@@ -346,7 +347,7 @@ $('logoutBtn').onclick=async()=>{try{await fetch('/api/auth/logout',{method:'POS
 // 左边图标栏：全部能用
 function showPanel(view){
  document.querySelectorAll('.rail button').forEach(b=>b.classList.toggle('on',b.dataset.view===view));
- const panel=$('panel'),body=$('panelBody');
+ const panel=$('panel'),body=$('panelBody');panel.classList.toggle('wide',view==='pentest');
  if(view==='chat'){panel.classList.remove('show');dmTarget=null;document.querySelector('.side').classList.remove('show');render();return}
  if(view==='members'){panel.classList.remove('show');document.querySelector('.side').classList.toggle('show');renderMembers();return}
  panel.classList.add('show');
@@ -391,6 +392,8 @@ function showPanel(view){
      if(!confirm('删除这个文件？'))return;
      await fetch('/api/files/'+b.dataset.del,{method:'DELETE'});showPanel('files')});})
   .catch(()=>{$('fileList').innerHTML='<div class="pitem">读不到文件列表（需服务器版）</div>'});}
+
+ if(view==='pentest'){$('panelTitle').textContent='🛡 渗透工作台（授权测试/防御）';renderPentest();}
  if(view==='settings'){$('panelTitle').textContent='设置';
   body.innerHTML=`<div class="pitem">API：${cfg.apiKey?'已接入（'+esc(cfg.model)+'）':'未接入'}<br><button id="setApi">接入/修改API</button></div>
    <div class="pitem">后台闲聊：${bgEnabled?'开着，关页面也聊':'关着'}<br><button id="setIdle">${bgEnabled?'暂停后台闲聊':'开启后台闲聊'}</button></div>
@@ -403,6 +406,95 @@ function showPanel(view){
   $('setQq').onclick=()=>$('qqBtn').click();
   $('setLogout').onclick=()=>$('logoutBtn').click();}
 }
+
+// ---- 渗透工作台 ----
+let ptProjects=[],ptCur=null;
+const ptId=()=>Date.now().toString(36)+Math.random().toString(36).slice(2,8);
+async function ptApi(body){const r=await fetch('/api/pentest',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
+ const d=await r.json().catch(()=>({}));if(!r.ok)throw new Error(d.error||('HTTP '+r.status));return d}
+async function ptSave(){if(!ptCur)return;const d=await ptApi({action:'save',project:ptCur});
+ ptProjects=d.projects;ptCur=ptProjects.find(p=>p.id===ptCur.id)||ptCur;}
+async function renderPentest(){const body=$('panelBody');body.innerHTML='<div class="pitem">加载中…</div>';
+ try{const r=await fetch('/api/pentest');const d=await r.json();if(!r.ok)throw new Error(d.error||('HTTP '+r.status));
+  ptProjects=d.projects||[];if(ptCur)ptCur=ptProjects.find(p=>p.id===ptCur.id)||null;}catch(e){
+  body.innerHTML='<div class="pitem">读不到渗透数据：'+esc(e.message)+'（需服务器版登录）</div>';return}
+ const p=ptCur;
+ body.innerHTML=`
+ <div class="pitem"><b>新建目标</b>
+  <input type="text" id="ptName" placeholder="项目名，如：我的网站安全检查">
+  <input type="text" id="ptTarget" placeholder="目标，如：https://example.com / 服务器IP">
+  <input type="text" id="ptScope" placeholder="授权范围，如：只测主站，不碰支付/不做破坏">
+  <input type="text" id="ptAuthNote" placeholder="授权说明，如：自有服务器/已获书面授权">
+  <div class="authbox"><label><input type="checkbox" id="ptAuth"> 我确认：这是我自己的或已获明确授权的目标，只做授权测试与防御记录。</label>
+  <br><small>没勾选不能建任务。工作台不自动攻击他人，只记录侦察、检查与修复。</small></div>
+  <button id="ptCreate">建渗透任务</button><span id="ptMsg"></span></div>
+ <div class="pt-sec"><h3>目标管理（${ptProjects.length}）</h3>
+ ${ptProjects.length?ptProjects.map(x=>`<div class="pitem"><b>${esc(x.name)}</b> · ${esc(x.status)}<br>${esc(x.target)}<br>
+  发现 ${x.findings.length} 条 · 端口 ${x.ports.length} 条
+  <br><button data-pt-open="${x.id}">打开</button><a href="/api/pentest/report?id=${encodeURIComponent(x.id)}"><button class="ghost">报告MD</button></a>
+  <button class="ghost" data-pt-del="${x.id}">删除</button></div>`).join(''):'<div class="pitem">暂无目标，先在上面建一个（必须确认授权）。</div>'}</div>
+ ${p?`
+ <div class="pt-sec"><h3>当前：${esc(p.name)}</h3>
+  <div class="pitem">目标：${esc(p.target)}<br>范围：${esc(p.scope||'未填')}<br>授权：✅ ${esc(p.authNote||'已确认')}
+  <div class="pt-row"><select id="ptStatus">${['进行中','已暂停','已完成'].map(s=>`<option ${p.status===s?'selected':''}>${s}</option>`).join('')}</select></div>
+  <button id="ptAssign">派给贺景行（群聊表态）</button>
+  <a href="/api/pentest/report?id=${encodeURIComponent(p.id)}"><button>一键生成渗透报告MD下载</button></a></div></div>
+ <div class="pt-sec"><h3>侦察清单</h3>
+  ${p.recon.map((r,i)=>`<div class="pitem"><label><input type="checkbox" data-pt-recon="${i}" ${r.done?'checked':''}> ${esc(r.item)}</label>
+   <input type="text" data-pt-recon-note="${i}" placeholder="备注" value="${esc(r.note||'')}"></div>`).join('')}
+  <div class="pt-row"><input type="text" id="ptReconNew" placeholder="加一条侦察项"><button id="ptReconAdd">添加</button></div></div>
+ <div class="pt-sec"><h3>端口/服务记录</h3>
+  ${p.ports.length?p.ports.map((x,i)=>`<div class="pitem"><b>${esc(x.host)}:${esc(x.port)}/${esc(x.proto)}</b> ${esc(x.service)} ${esc(x.version)}<br>${esc(x.note||'')}
+   <br><button class="ghost" data-pt-port-del="${i}">删除</button></div>`).join(''):'<div class="pitem">暂无记录。手动填你授权扫描/观察到的结果。</div>'}
+  <div class="pt-row"><input type="text" id="ptHost" placeholder="主机/IP"><input type="text" id="ptPort" placeholder="端口"><input type="text" id="ptProto" placeholder="tcp/udp" value="tcp"></div>
+  <div class="pt-row"><input type="text" id="ptService" placeholder="服务，如 https/ssh"><input type="text" id="ptVersion" placeholder="版本"></div>
+  <input type="text" id="ptPortNote" placeholder="备注"><button id="ptPortAdd">记录端口/服务</button></div>
+ <div class="pt-sec"><h3>漏洞检查清单（OWASP）</h3>
+  ${p.checks.map((c,i)=>`<div class="pitem"><b>${esc(c.cat)}</b> ${esc(c.item)}
+   <div class="pt-row"><select data-pt-check="${i}">${['未查','通过','发现问题','不适用'].map(s=>`<option ${c.status===s?'selected':''}>${s}</option>`).join('')}</select>
+   <input type="text" data-pt-check-note="${i}" placeholder="备注/证据位置" value="${esc(c.note||'')}"></div></div>`).join('')}</div>
+ <div class="pt-sec"><h3>发现记录</h3>
+  ${p.findings.length?p.findings.map((f,i)=>`<div class="pitem"><span class="lvl lvl-${esc(f.level)}">[${esc(f.level)}]</span> <b>${esc(f.title)}</b> · ${esc(f.status)}
+   <br>证据：${esc(f.evidence||'未填')}<br>修复：${esc(f.fix||'未填')}
+   <br><button class="ghost" data-pt-find-del="${i}">删除</button></div>`).join(''):'<div class="pitem">暂无发现。</div>'}
+  <input type="text" id="ptFindTitle" placeholder="发现标题，如：后台未做登录限流">
+  <div class="pt-row"><select id="ptFindLevel">${['严重','高','中','低','提示'].map(s=>`<option ${s==='中'?'selected':''}>${s}</option>`).join('')}</select>
+  <select id="ptFindStatus">${['待修复','修复中','已修复','已接受风险'].map(s=>`<option>${s}</option>`).join('')}</select></div>
+  <textarea id="ptFindEvidence" placeholder="证据：位置/请求/截图说明（别填真实密码密钥）"></textarea>
+  <textarea id="ptFindFix" placeholder="修复建议"></textarea>
+  <button id="ptFindAdd">记录发现</button></div>`:''}`;
+ $('ptCreate').onclick=async()=>{const msg=$('ptMsg');
+  if(!$('ptAuth').checked){msg.textContent=' 先勾选授权确认，没授权不能建。';return}
+  try{const d=await ptApi({action:'create',project:{name:$('ptName').value.trim(),target:$('ptTarget').value.trim(),
+   scope:$('ptScope').value.trim(),authNote:$('ptAuthNote').value.trim(),authorized:true}});
+   ptProjects=d.projects;ptCur=d.project;renderPentest();}catch(e){msg.textContent=' '+e.message}};
+ body.querySelectorAll('[data-pt-open]').forEach(b=>b.onclick=()=>{ptCur=ptProjects.find(x=>x.id===b.dataset.ptOpen);renderPentest()});
+ body.querySelectorAll('[data-pt-del]').forEach(b=>b.onclick=async()=>{if(!confirm('删除这个渗透项目？'))return;
+  const d=await ptApi({action:'delete',id:b.dataset.ptDel});ptProjects=d.projects;
+  if(ptCur&&ptCur.id===b.dataset.ptDel)ptCur=null;renderPentest()});
+ if(!p)return;
+ const saveRender=async()=>{try{await ptSave();renderPentest()}catch(e){alert('保存失败：'+e.message)}};
+ $('ptStatus').onchange=()=>{p.status=$('ptStatus').value;saveRender()};
+ body.querySelectorAll('[data-pt-recon]').forEach(c=>c.onchange=()=>{p.recon[+c.dataset.ptRecon].done=c.checked;saveRender()});
+ body.querySelectorAll('[data-pt-recon-note]').forEach(inp=>inp.onchange=()=>{p.recon[+inp.dataset.ptReconNote].note=inp.value;ptSave().catch(e=>alert(e.message))});
+ $('ptReconAdd').onclick=()=>{const v=$('ptReconNew').value.trim();if(!v)return;p.recon.push({id:ptId(),item:v,done:false,note:''});saveRender()};
+ $('ptPortAdd').onclick=()=>{if(!$('ptHost').value.trim()||!$('ptPort').value.trim()){alert('主机和端口必填');return}
+  p.ports.push({id:ptId(),host:$('ptHost').value.trim(),port:$('ptPort').value.trim(),proto:$('ptProto').value.trim()||'tcp',
+  service:$('ptService').value.trim(),version:$('ptVersion').value.trim(),note:$('ptPortNote').value.trim()});saveRender()};
+ body.querySelectorAll('[data-pt-port-del]').forEach(b=>b.onclick=()=>{p.ports.splice(+b.dataset.ptPortDel,1);saveRender()});
+ body.querySelectorAll('[data-pt-check]').forEach(sel=>sel.onchange=()=>{p.checks[+sel.dataset.ptCheck].status=sel.value;saveRender()});
+ body.querySelectorAll('[data-pt-check-note]').forEach(inp=>inp.onchange=()=>{p.checks[+inp.dataset.ptCheckNote].note=inp.value;ptSave().catch(e=>alert(e.message))});
+ $('ptFindAdd').onclick=()=>{if(!$('ptFindTitle').value.trim()){alert('发现标题必填');return}
+  p.findings.push({id:ptId(),title:$('ptFindTitle').value.trim(),level:$('ptFindLevel').value,status:$('ptFindStatus').value,
+  evidence:$('ptFindEvidence').value.trim(),fix:$('ptFindFix').value.trim()});saveRender()};
+ body.querySelectorAll('[data-pt-find-del]').forEach(b=>b.onclick=()=>{p.findings.splice(+b.dataset.ptFindDel,1);saveRender()});
+ $('ptAssign').onclick=async()=>{const summary=`干活：渗透工作台项目「${p.name}」，目标 ${p.target}，范围 ${p.scope||'未填'}，已确认授权（${p.authNote||'刘年勾选'}）。请贺景行牵头：按侦察清单和OWASP检查清单推进，只做授权测试与防御记录，发现写等级/证据/修复建议，最后生成渗透报告MD。当前发现 ${p.findings.length} 条、端口记录 ${p.ports.length} 条。`;
+  dmTarget=null;showPanel('chat');push('刘年',summary);
+  if(cfg.apiKey){try{push('贺景行',await api([{role:'system',content:'你是贺景行，网络安全专员，精通渗透测试/网络安全，只做合法授权与防御，非法攻击拒绝。先表态：我精通什么、能干哪部分、完成概率百分之几，再给下一步清单。像真人同事，简短直接。'+RULES},
+   {role:'user',content:summary}]));return}catch(e){push('贺景行','表态调用失败：'+e.message);return}}
+  push('贺景行','我精通渗透测试/网络安全，能干侦察清单、OWASP检查、发现分级和修复建议、报告MD；完成概率 85%。前提是授权范围不变、不做破坏性操作。先把端口/服务和检查结果填进工作台，我按记录推进。');};
+}
+
 document.querySelectorAll('.rail button').forEach(b=>b.onclick=()=>showPanel(b.dataset.view));
 $('menuBtn').onclick=()=>showPanel('settings');
 initAuth();

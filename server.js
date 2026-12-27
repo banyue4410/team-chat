@@ -32,6 +32,7 @@ const MESSAGES_FILE = path.join(__dirname, 'messages.json');
 const QQ_FILE = path.join(__dirname, 'qq.json');
 const UPLOAD_DIR = path.join(__dirname, 'uploads');
 const FILES_FILE = path.join(__dirname, 'uploads.json');
+const PENTEST_FILE = path.join(__dirname, 'pentest.json');
 const MAX_UPLOAD = 1024*1024*1024; // 1GB
 try{fs.mkdirSync(UPLOAD_DIR,{recursive:true})}catch{}
 let fileMeta = readJson(FILES_FILE, []); if(!Array.isArray(fileMeta)) fileMeta=[];
@@ -326,6 +327,60 @@ async function qqSendDeliverable(title, md, downloadUrl) {
   return { fileOk, fileErr };
 }
 
+
+// ---- 渗透工作台（仅授权测试与防御记录，不做自动攻击）----
+let pentestProjects = readJson(PENTEST_FILE, []);
+if (!Array.isArray(pentestProjects)) pentestProjects = [];
+const PENTEST_RECON = ['确认授权范围与测试窗口','资产/子域名清单（仅授权范围）','技术栈与版本指纹记录','登录/权限边界梳理','接口与参数清单','备份与日志位置确认'];
+const PENTEST_CHECKS = [
+ ['A01 访问控制','未授权访问/越权（水平与垂直）'],['A01 访问控制','强制浏览与直接对象引用'],
+ ['A02 加密','传输加密与证书配置'],['A02 加密','敏感数据存储与脱敏'],
+ ['A03 注入','SQL/NoSQL/命令注入检查记录'],['A03 注入','XSS 与输出编码'],
+ ['A04 不安全设计','业务逻辑与限流/防刷'],['A05 安全配置','默认账号/目录列举/错误信息泄露'],
+ ['A05 安全配置','安全响应头与 Cookie 属性'],['A06 易受攻击组件','组件版本与已知漏洞核对'],
+ ['A07 身份认证','弱口令策略/验证码/会话超时'],['A07 身份认证','多因素与账号锁定策略'],
+ ['A08 数据完整性','文件上传类型与存储隔离'],['A09 日志监控','审计日志与告警'],
+ ['A10 SSRF','服务端请求伪造防护'],['其他','CSRF 与跨域策略']];
+function pentestDefaults(){const id=()=>Date.now().toString(36)+crypto.randomBytes(4).toString('hex');
+ return {recon:PENTEST_RECON.map(item=>({id:id(),item,done:false,note:''})),
+ checks:PENTEST_CHECKS.map(([cat,item])=>({id:id(),cat,item,status:'未查',note:''}))};}
+function cleanStr(v,n){return String(v||'').slice(0,n||500)}
+function cleanPentest(p){
+ if(!p || typeof p!=='object') return null;
+ if(p.authorized!==true) return null; // 没授权不能建任务（服务端强制）
+ const name=cleanStr(p.name,120).trim(), target=cleanStr(p.target,300).trim();
+ if(!name||!target) return null;
+ const arr=(v,fn,max)=>Array.isArray(v)?v.slice(0,max).map(fn).filter(Boolean):[];
+ const id=v=>cleanStr(v,60)||Date.now().toString(36)+crypto.randomBytes(4).toString('hex');
+ return {id:id(p.id),name,target,scope:cleanStr(p.scope,1000),authorized:true,
+  authNote:cleanStr(p.authNote,500),status:['进行中','已暂停','已完成'].includes(p.status)?p.status:'进行中',
+  created:Number(p.created)||Date.now(),updated:Date.now(),
+  recon:arr(p.recon,x=>x&&({id:id(x.id),item:cleanStr(x.item,300),done:!!x.done,note:cleanStr(x.note,1000)}),100),
+  ports:arr(p.ports,x=>x&&({id:id(x.id),host:cleanStr(x.host,200),port:cleanStr(x.port,20),proto:cleanStr(x.proto,20)||'tcp',service:cleanStr(x.service,200),version:cleanStr(x.version,200),note:cleanStr(x.note,1000)}),500),
+  checks:arr(p.checks,x=>x&&({id:id(x.id),cat:cleanStr(x.cat,100),item:cleanStr(x.item,300),status:['未查','通过','发现问题','不适用'].includes(x.status)?x.status:'未查',note:cleanStr(x.note,1000)}),200),
+  findings:arr(p.findings,x=>x&&({id:id(x.id),title:cleanStr(x.title,300),level:['严重','高','中','低','提示'].includes(x.level)?x.level:'中',evidence:cleanStr(x.evidence,4000),fix:cleanStr(x.fix,4000),status:['待修复','修复中','已修复','已接受风险'].includes(x.status)?x.status:'待修复'}),500)};
+}
+function savePentest(){writeJson600(PENTEST_FILE,pentestProjects)}
+function pentestReport(p){
+ const L=[];const cnt=l=>p.findings.filter(f=>f.level===l).length;
+ L.push('# 渗透测试报告：'+p.name,'',
+ '- 目标：'+p.target,'- 范围：'+(p.scope||'（未填）'),'- 授权确认：已确认（'+(p.authNote||'刘年勾选确认')+'）',
+ '- 状态：'+p.status,'- 生成时间：'+new Date().toLocaleString('zh-CN'),
+ '- 发现统计：严重 '+cnt('严重')+' / 高 '+cnt('高')+' / 中 '+cnt('中')+' / 低 '+cnt('低')+' / 提示 '+cnt('提示'),'',
+ '## 侦察清单');
+ for(const r of p.recon)L.push('- ['+(r.done?'x':' ')+'] '+r.item+(r.note?' — '+r.note:''));
+ L.push('','## 端口/服务记录','| 主机 | 端口 | 协议 | 服务 | 版本 | 备注 |','|---|---|---|---|---|---|');
+ if(!p.ports.length)L.push('| （暂无） | | | | | |');
+ for(const x of p.ports)L.push('| '+[x.host,x.port,x.proto,x.service,x.version,x.note].map(v=>String(v||'').replace(/\|/g,'/')).join(' | ')+' |');
+ L.push('','## 漏洞检查清单（OWASP）','| 类别 | 检查项 | 结果 | 备注 |','|---|---|---|---|');
+ for(const c of p.checks)L.push('| '+[c.cat,c.item,c.status,c.note].map(v=>String(v||'').replace(/\|/g,'/')).join(' | ')+' |');
+ L.push('','## 发现记录');
+ if(!p.findings.length)L.push('暂无发现。');
+ p.findings.forEach((f,i)=>{L.push('','### '+(i+1)+'. ['+f.level+'] '+f.title,'','- 状态：'+f.status,'- 证据：'+(f.evidence||'（未填）'),'- 修复建议：'+(f.fix||'（未填）'));});
+ L.push('','---','本报告仅用于已授权测试与防御修复记录。');
+ return L.join('\n');
+}
+
 function idleStatus() {
   return {
     configured: !!(idleConfig && idleConfig.apiKey),
@@ -496,6 +551,46 @@ const server = http.createServer((req, res) => {
       try{writeJson600(FILES_FILE,fileMeta)}catch{}
       return sendJson(res,200,{ok:true});
     }
+  }
+
+  // ---- 渗透工作台 API（需登录；没授权不能建）----
+  if (url === '/api/pentest' && req.method === 'GET') return sendJson(res,200,{projects:pentestProjects});
+  if (url === '/api/pentest/report' && req.method === 'GET') {
+    const id = new URLSearchParams(query||'').get('id')||'';
+    const p = pentestProjects.find(x=>x.id===id);
+    if(!p) return sendJson(res,404,{error:'项目不存在'});
+    const md = pentestReport(p);
+    res.writeHead(200,{'Content-Type':'text/markdown; charset=utf-8',
+      'Content-Disposition':"attachment; filename*=UTF-8''"+encodeURIComponent('渗透报告-'+p.name+'.md')});
+    return res.end(md);
+  }
+  if (url === '/api/pentest' && req.method === 'POST') {
+    return readBody(req, body => {
+      if(!body) return sendJson(res,400,{error:'bad json'});
+      if(body.action==='create'){
+        if(body.project && body.project.authorized!==true) return sendJson(res,403,{error:'没勾选授权确认，不能建渗透任务'});
+        const p=cleanPentest({...body.project,...pentestDefaults(),id:undefined,created:Date.now()});
+        if(!p) return sendJson(res,400,{error:'项目名和目标必填，且必须确认授权'});
+        pentestProjects.unshift(p); pentestProjects=pentestProjects.slice(0,100);
+        try{savePentest()}catch{return sendJson(res,500,{error:'保存失败'})}
+        return sendJson(res,200,{ok:true,project:p,projects:pentestProjects});
+      }
+      if(body.action==='save'){
+        const p=cleanPentest(body.project);
+        if(!p) return sendJson(res,403,{error:'保存被拒：必须确认授权且项目名/目标必填'});
+        const i=pentestProjects.findIndex(x=>x.id===p.id);
+        if(i<0) return sendJson(res,404,{error:'项目不存在'});
+        p.created=pentestProjects[i].created; pentestProjects[i]=p;
+        try{savePentest()}catch{return sendJson(res,500,{error:'保存失败'})}
+        return sendJson(res,200,{ok:true,project:p,projects:pentestProjects});
+      }
+      if(body.action==='delete'){
+        pentestProjects=pentestProjects.filter(x=>x.id!==body.id);
+        try{savePentest()}catch{return sendJson(res,500,{error:'保存失败'})}
+        return sendJson(res,200,{ok:true,projects:pentestProjects});
+      }
+      return sendJson(res,400,{error:'未知操作'});
+    }, 4*1024*1024);
   }
   if (url === '/api/chat') return proxy(req, res, 'chat');
   if (url === '/api/models') return proxy(req, res, 'models');
