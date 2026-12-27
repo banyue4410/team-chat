@@ -230,24 +230,29 @@ async function enterApp(){if(started)return;started=true;$('login').style.displa
  const w=$('welcome');w.style.display='block';setTimeout(()=>w.style.display='none',3200);
  setInterval(loadBg,30000); // 轮询后台新消息
  setTimeout(idleRound,1500);setInterval(idleRound,90000);}
-async function hashPw(salt,pw){try{const b=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(salt+':'+pw));
- return [...new Uint8Array(b)].map(x=>x.toString(16).padStart(2,'0')).join('')}
- catch{let h=0;const s=salt+':'+pw;for(let i=0;i<s.length;i++)h=(h*31+s.charCodeAt(i))>>>0;return 'f'+h.toString(16)}}
-const loginRec=()=>JSON.parse(localStorage.getItem('tc_login')||'null');
-if(!loginRec()){$('loginSub').textContent='首次使用，设置本地密码后进入';
- $('confirmRow').style.display='block';$('loginBtn').textContent='设置密码并进入';}
+// 登录走服务端校验（HttpOnly 会话 cookie），本地不再存密码
+let needSetup=false;
+async function initAuth(){
+ try{const r=await fetch('/api/auth/status');const d=await r.json();
+  if(d.authed){enterApp();return} // 已登录，欢迎回来在 enterApp 里显示
+  if(!d.setup){needSetup=true;$('loginSub').textContent='首次使用，设置管理员密码后进入';
+   $('confirmRow').style.display='block';$('loginBtn').textContent='设置密码并进入';}
+ }catch{/* 非服务器版打开时保持登录面板 */}
+}
 async function doLogin(){const user=$('loginUser').value.trim(),pw=$('loginPass').value;
  if(!user||!pw){$('loginMsg').textContent='用户名和密码都要填';return}
- const rec=loginRec();
- if(!rec){if(pw.length<4){$('loginMsg').textContent='密码至少4位';return}
-  if(pw!==$('loginPass2').value){$('loginMsg').textContent='两次密码不一样';return}
-  const salt=Math.random().toString(36).slice(2)+Date.now().toString(36);
-  localStorage.setItem('tc_login',JSON.stringify({user,salt,hash:await hashPw(salt,pw)}));}
- else{if(user!==rec.user||await hashPw(rec.salt,pw)!==rec.hash){$('loginMsg').textContent='用户名或密码不对';return}}
- sessionStorage.setItem('tc_auth','1');$('loginPass').value='';enterApp();}
+ if(needSetup){if(pw.length<4){$('loginMsg').textContent='密码至少4位';return}
+  if(pw!==$('loginPass2').value){$('loginMsg').textContent='两次密码不一样';return}}
+ $('loginBtn').disabled=true;
+ try{const r=await fetch(needSetup?'/api/auth/setup':'/api/auth/login',
+   {method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({user,password:pw})});
+  const d=await r.json().catch(()=>({}));
+  if(!r.ok){$('loginMsg').textContent=d.error||'登录失败';$('loginBtn').disabled=false;return}
+  $('loginPass').value='';enterApp();
+ }catch{$('loginMsg').textContent='连接服务器失败';$('loginBtn').disabled=false}}
 $('loginBtn').onclick=doLogin;
 $('loginPass').onkeydown=e=>{if(e.key==='Enter')doLogin()};
 $('loginPass2').onkeydown=e=>{if(e.key==='Enter')doLogin()};
-$('logoutBtn').onclick=()=>{sessionStorage.removeItem('tc_auth');location.reload()};
-if(sessionStorage.getItem('tc_auth')==='1'&&loginRec())enterApp();
+$('logoutBtn').onclick=async()=>{try{await fetch('/api/auth/logout',{method:'POST'})}catch{}location.reload()};
+initAuth();
 </script></body></html>

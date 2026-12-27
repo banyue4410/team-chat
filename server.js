@@ -2,12 +2,17 @@
 // 托管 index.html，/api/chat 与 /api/models 服务端代理（Key 当次转发不记录）
 // 后台闲聊：刘年开启后配置存 config.json（权限600，不回显Key），服务器每10分钟
 // 自动一轮队员讨论（可互相争论），记录存 messages.json，不用打开页面。
+// 登录：必须登录才能进入，服务端校验。首次设置管理员密码存 auth.json
+//（scrypt 加盐哈希，权限600），登录发 HttpOnly 会话 cookie；未登录访问
+// 页面只给登录页，/api/* 一律 401（登录/设密/状态接口除外）。
 const http = require('http');
 const fs = require('fs');
 const path = require('path');
+const crypto = require('crypto');
 
 const PORT = process.env.PORT || 5800;
 const INDEX = path.join(__dirname, 'index.html');
+const AUTH_FILE = path.join(__dirname, 'auth.json');
 const CONFIG_FILE = path.join(__dirname, 'config.json');
 const MESSAGES_FILE = path.join(__dirname, 'messages.json');
 const IDLE_INTERVAL_MS = Number(process.env.IDLE_INTERVAL_MS) || 10 * 60 * 1000;
@@ -29,6 +34,98 @@ function writeJson600(file, obj) {
   fs.renameSync(tmp, file);
   try { fs.chmodSync(file, 0o600); } catch {}
 }
+// ---- 登录校验（服务端）----
+let authRec = readJson(AUTH_FILE, null); // {user,salt,hash} scrypt 加盐哈希
+const sessions = new Map(); // sha256(token) -> 过期时间戳（内存会话，重启需重新登录）
+const SESSION_MS = 30 * 24 * 3600 * 1000;
+const loginFails = new Map(); // ip -> [失败时间戳]，防暴力试密码
+
+function hashPw(password, salt) {
+  return crypto.scryptSync(String(password), salt, 64).toString('hex');
+}
+function parseCookies(req) {
+  const out = {};
+  for (const part of String(req.headers.cookie || '').split(';')) {
+    const i = part.indexOf('=');
+    if (i > 0) out[part.slice(0, i).trim()] = decodeURIComponent(part.slice(i + 1).trim());
+  }
+  return out;
+}
+function sessionUser(req) {
+  const token = parseCookies(req).tc_session;
+  if (!token) return null;
+  const key = crypto.createHash('sha256').update(token).digest('hex');
+  const exp = sessions.get(key);
+  if (!exp || exp < Date.now()) { sessions.delete(key); return null; }
+  return authRec ? authRec.user : null;
+}
+function startSession(req, res) {
+  const token = crypto.randomBytes(32).toString('hex');
+  sessions.set(crypto.createHash('sha256').update(token).digest('hex'), Date.now() + SESSION_MS);
+  const secure = req.headers['x-forwarded-proto'] === 'https' ? '; Secure' : '';
+  res.setHeader('Set-Cookie', 'tc_session=' + token + '; HttpOnly; SameSite=Lax; Path=/; Max-Age=' + (SESSION_MS / 1000) + secure);
+}
+function endSession(req, res) {
+  const token = parseCookies(req).tc_session;
+  if (token) sessions.delete(crypto.createHash('sha256').update(token).digest('hex'));
+  res.setHeader('Set-Cookie', 'tc_session=; HttpOnly; SameSite=Lax; Path=/; Max-Age=0');
+}
+function tooManyFails(req) {
+  const ip = req.socket.remoteAddress || '?';
+  const now = Date.now();
+  const list = (loginFails.get(ip) || []).filter(t => now - t < 10 * 60 * 1000);
+  loginFails.set(ip, list);
+  return list.length >= 10;
+}
+function noteFail(req) {
+  const ip = req.socket.remoteAddress || '?';
+  const list = loginFails.get(ip) || [];
+  list.push(Date.now());
+  loginFails.set(ip, list);
+}
+
+// 未登录只给这一张登录页，不下发群聊页面
+const LOGIN_HTML = `<!DOCTYPE html><html lang="zh-CN"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1"><title>AI TEAM 团队群聊 · 登录</title>
+<style>*{box-sizing:border-box}body{margin:0;font-family:-apple-system,"PingFang SC","Microsoft YaHei",sans-serif;color:#17202b}
+#login{position:fixed;inset:0;display:grid;place-items:center;background:linear-gradient(135deg,#e8eef7,#f7f9fc)}
+.login-card{background:#fff;border-radius:22px;box-shadow:0 18px 50px rgba(23,32,43,.16);padding:38px 40px;width:min(420px,92vw);text-align:center}
+.logo{width:74px;height:74px;border-radius:50%;background:#db2777;color:#fff;display:grid;place-items:center;font-size:32px;font-weight:700;margin:0 auto 14px}
+h1{font-size:27px;margin:0 0 6px}p{color:#718096;margin:0 0 22px}
+label{display:block;text-align:left;color:#526273;font-size:15px;margin-bottom:14px}
+input{width:100%;padding:14px 16px;margin-top:6px;border:1px solid #d7e0ec;border-radius:13px;font-size:18px}
+#loginBtn{width:100%;background:#2563eb;color:#fff;border:0;border-radius:13px;padding:15px;font-size:19px;cursor:pointer;margin-top:6px}
+#loginMsg{color:#dc2626;min-height:24px;margin-top:12px;font-size:15px}</style></head><body>
+<div id="login"><div class="login-card">
+<div class="logo">A</div><h1>AI TEAM 团队群聊</h1><p id="loginSub">登录后进入团队群聊</p>
+<label>用户名<input id="loginUser" value="刘年" autocomplete="username"></label>
+<label>密码<input id="loginPass" type="password" autocomplete="current-password" placeholder="输入密码"></label>
+<label id="confirmRow" style="display:none">确认密码<input id="loginPass2" type="password" autocomplete="new-password" placeholder="再输入一次"></label>
+<button id="loginBtn">登录</button><div id="loginMsg"></div>
+</div></div>
+<script>
+const $=id=>document.getElementById(id);let needSetup=false;
+fetch('/api/auth/status').then(r=>r.json()).then(s=>{
+ if(s.authed){location.reload();return}
+ if(!s.setup){needSetup=true;$('loginSub').textContent='首次使用，设置管理员密码后进入';
+  $('confirmRow').style.display='block';$('loginBtn').textContent='设置密码并进入';}
+}).catch(()=>{$('loginMsg').textContent='连接服务器失败，刷新试试'});
+async function doLogin(){const user=$('loginUser').value.trim(),pw=$('loginPass').value;
+ if(!user||!pw){$('loginMsg').textContent='用户名和密码都要填';return}
+ if(needSetup){if(pw.length<4){$('loginMsg').textContent='密码至少4位';return}
+  if(pw!==$('loginPass2').value){$('loginMsg').textContent='两次密码不一样';return}}
+ $('loginBtn').disabled=true;
+ try{const r=await fetch(needSetup?'/api/auth/setup':'/api/auth/login',
+   {method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({user,password:pw})});
+  const d=await r.json().catch(()=>({}));
+  if(!r.ok){$('loginMsg').textContent=d.error||'登录失败';$('loginBtn').disabled=false;return}
+  location.reload(); // 登录成功，服务端下发群聊页并显示欢迎回来
+ }catch{$('loginMsg').textContent='连接服务器失败';$('loginBtn').disabled=false}}
+$('loginBtn').onclick=doLogin;
+$('loginPass').onkeydown=e=>{if(e.key==='Enter')doLogin()};
+$('loginPass2').onkeydown=e=>{if(e.key==='Enter')doLogin()};
+</script></body></html>`;
+
 let idleConfig = readJson(CONFIG_FILE, null); // {baseUrl,apiKey,model,enabled,lastIdleAt}
 let bgMessages = readJson(MESSAGES_FILE, []);
 if (!Array.isArray(bgMessages)) bgMessages = [];
@@ -150,6 +247,44 @@ setInterval(() => {
 
 const server = http.createServer((req, res) => {
   const [url, query] = (req.url || '/').split('?');
+  const user = sessionUser(req);
+  // 登录相关接口（未登录可访问）
+  if (url === '/api/auth/status' && req.method === 'GET') {
+    return sendJson(res, 200, { setup: !!authRec, authed: !!user, user: user || '' });
+  }
+  if (url === '/api/auth/setup' && req.method === 'POST') {
+    return readBody(req, body => {
+      if (authRec) return sendJson(res, 409, { error: '管理员密码已设置，请直接登录' });
+      const name = body && String(body.user || '').trim();
+      const pw = body && String(body.password || '');
+      if (!name || pw.length < 4) return sendJson(res, 400, { error: '用户名必填，密码至少4位' });
+      const salt = crypto.randomBytes(16).toString('hex');
+      authRec = { user: name, salt, hash: hashPw(pw, salt) };
+      try { writeJson600(AUTH_FILE, authRec); } catch { authRec = null; return sendJson(res, 500, { error: '保存密码失败' }); }
+      startSession(req, res);
+      sendJson(res, 200, { ok: true, user: name });
+    });
+  }
+  if (url === '/api/auth/login' && req.method === 'POST') {
+    return readBody(req, body => {
+      if (!authRec) return sendJson(res, 409, { error: '还没设置管理员密码' });
+      if (tooManyFails(req)) return sendJson(res, 429, { error: '试错太多次，10分钟后再试' });
+      const name = body && String(body.user || '').trim();
+      const pw = body && String(body.password || '');
+      const ok = name === authRec.user && pw &&
+        crypto.timingSafeEqual(Buffer.from(hashPw(pw, authRec.salt)), Buffer.from(authRec.hash));
+      if (!ok) { noteFail(req); return sendJson(res, 401, { error: '用户名或密码不对' }); }
+      loginFails.delete(req.socket.remoteAddress || '?');
+      startSession(req, res);
+      sendJson(res, 200, { ok: true, user: authRec.user });
+    });
+  }
+  if (url === '/api/auth/logout' && req.method === 'POST') {
+    endSession(req, res);
+    return sendJson(res, 200, { ok: true });
+  }
+  // 其余 /api/* 未登录一律 401
+  if (url.startsWith('/api/') && !user) return sendJson(res, 401, { error: '未登录' });
   if (url === '/api/chat') return proxy(req, res, 'chat');
   if (url === '/api/models') return proxy(req, res, 'models');
   if (url === '/api/messages' && req.method === 'GET') {
@@ -177,6 +312,10 @@ const server = http.createServer((req, res) => {
     });
   }
   if (url === '/' || url === '/index.html') {
+    if (!user) { // 未登录只给登录页
+      res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-cache' });
+      return res.end(LOGIN_HTML);
+    }
     fs.readFile(INDEX, (err, data) => {
       if (err) { res.writeHead(500); return res.end('index.html not found'); }
       res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-cache' });
